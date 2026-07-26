@@ -55,10 +55,20 @@ class SessionManager {
     fun getSessionByChatId(chatId: Long): GameSession? =
         sessions.values.find { it.telegramChatId == chatId }
 
-    /** Привязывает Telegram chatId к сессии */
+    /** Привязывает Telegram chatId к сессии. Старая сессия с тем же chatId — отвязывается. */
     suspend fun connectSession(code: String, chatId: Long): Boolean = mutex.withLock {
         val session = sessions[code] ?: return false
         if (session.status != SessionStatus.WAITING) return false
+
+        // Отвязываем старую сессию этого же chatId (если есть)
+        sessions.values
+            .filter { it.telegramChatId == chatId && it.code != code }
+            .forEach {
+                it.telegramChatId = null
+                it.status = SessionStatus.FINISHED
+                println("[Session] Старая сессия ${it.code} отвязана от chatId=$chatId")
+            }
+
         session.telegramChatId = chatId
         session.status = SessionStatus.CONNECTED
         println("[Session] Сессия $code подключена к chatId=$chatId")
