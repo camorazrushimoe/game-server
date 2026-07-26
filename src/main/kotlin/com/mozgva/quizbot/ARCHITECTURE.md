@@ -22,12 +22,23 @@
      │                          │                         "Нажми ОК"
      │                          │←─ POST .../450385/start ──┤
      │←─ "🎮 Игра началась!" ──┤                            │
-     │                          │                         Игра стартует
+     │                          │                            │
+     │                          │←─ POST .../next-question ─┤ (вопрос 1)
+     │←─ "Тур 1 · Вопрос 1" ───┤                            │
+     │                          │                            │
+     ├─ "Париж" ───────────────→│ (AWAITING_ANSWER)         │
+     │←─ "✅ Ответ принят!" ───┤                            │
+     │                          │←─ GET .../answer ─────────┤ (polling)
+     │                          ├─ ответ: "Париж" ──────────→│
+     │                          │←─ POST .../answer-result ─┤
+     │←─ "✅ Правильно!" ──────┤                            │
+     │                          │                            │
+     │  ... (след. вопросы) ...│                            │
+     │                          │←─ POST .../finish ────────┤
+     │←─ "Игра завершена!" ────┤                            │
 ```
 
 ## Два канала в одном процессе
-
-Бот работает в одном JVM-процессе, объединяя:
 
 | Канал | Технология | Порт/адрес |
 |---|---|---|
@@ -36,59 +47,54 @@
 
 Оба канала разделяют `SessionManager` (in-memory `ConcurrentHashMap`).
 
+## Статусы сессии и поведение бота
+
+| Статус | Когда | Ответ бота на сообщение |
+|---|---|---|
+| `WAITING` | Сессия создана, ждём код | (нет сессии → дефолт / попытка кода) |
+| `CONNECTED` | Код введён, ждём ОК на ТВ | (не должен получать сообщения) |
+| `PLAYING` | Игра стартовала, вопрос скоро появится | «Игра идёт! Жди вопрос на ТВ» |
+| `AWAITING_ANSWER` | ТВ показал вопрос, ждём ответ | Принимает ответ → `ANSWERED` |
+| `ANSWERED` | Ответ получен, ТВ показывает результат | «Ответ уже принят» |
+| `BETWEEN_QUESTIONS` | Пауза между вопросами | «Нажми ОК на ТВ для след. вопроса» |
+| `FINISHED` | Игра завершена | «Игра завершена! Запусти новую» |
+
+```
+WAITING → CONNECTED → PLAYING → AWAITING_ANSWER ↔ ANSWERED → ... → FINISHED
+                                    ↕
+                              BETWEEN_QUESTIONS
+```
+
 ## In-memory сессии
 
 ```kotlin
 SessionManager {
     sessions: ConcurrentHashMap<String, GameSession>
 
-    createSession(): GameSession    // генерирует 6-значный код
-    getSession(code): GameSession?  // поиск по коду
+    createSession(): GameSession    // 6-значный код
+    getSession(code): GameSession?
+    getSessionByChatId(chatId): GameSession?
     connectSession(code, chatId)    // WAITING → CONNECTED
     startGame(code)                 // CONNECTED → PLAYING
-    finishGame(code)                // PLAYING → FINISHED
-    cleanupExpired(ttl=300s)        // удаляет просроченные
+    awaitAnswer(code)               // → AWAITING_ANSWER
+    submitAnswer(code, answer)      // AWAITING_ANSWER → ANSWERED
+    fetchAnswer(code): String?      // забрать ответ (для API polling)
+    betweenQuestions(code)          // → BETWEEN_QUESTIONS
+    finishGame(code)                // → FINISHED
+    cleanupExpired(ttl=300s)
 }
 ```
 
-**Статусы:** `WAITING → CONNECTED → PLAYING → FINISHED`
-
 ## Эндпоинты HTTP API
 
-| Метод | Путь | Ответ | Описание |
-|---|---|---|---|
-| `POST` | `/api/session` | `201 { code, status }` | Создать сессию (ТВ перед показом кода) |
-| `GET` | `/api/session/{code}` | `200 { code, status }` | Проверить статус (polling с ТВ) |
-| `POST` | `/api/session/{code}/start` | `200 { code, status }` | Начать игру (после нажатия ОК на ТВ) |
-
-Ошибки: `404` — код не найден, `409` — неверный статус для операции.
-
-## Telegram Bot Handler
-
-- **Метод:** `getUpdates` long-polling (timeout=30с)
-- **Обработка сообщений:**
-  - `6 цифр` → попытка подключения к сессии
-  - Любое другое → дефолтный ответ-приглашение
-- **Отправка:** `sendMessage` с `parse_mode=HTML`
-
-## Зависимости
-
-| Библиотека | Для чего |
-|---|---|
-| `ktor-server-netty` | HTTP API для ТВ |
-| `ktor-server-content-negotiation` | JSON-сериализация ответов |
-| `ktor-client-cio` | HTTP-клиент для Telegram API |
-| `kotlinx-serialization-json` | Парсинг/генерация JSON |
-| `kotlinx-coroutines` | Асинхронность (polling + API) |
-| `logback-classic` | Логирование |
-
-## Запуск
-
-```bash
-export TELEGRAM_BOT_TOKEN="..."
-./run-bot.sh
-# или
-./gradlew run
-```
-
-HTTP API будет доступен на `http://localhost:8080`.
+| Метод | Путь | Описание |
+|---|---|---|
+| `POST` | `/api/session` | Создать сессию |
+| `GET` | `/api/session/{code}` | Статус сессии |
+| `POST` | `/api/session/{code}/start` | Начать игру |
+| `POST` | `/api/session/{code}/next-question?tour=N&question=M` | Новый вопрос |
+| `POST` | `/api/session/{code}/between` | Между вопросами |
+| `GET` | `/api/session/{code}/answer` | Polling: получить ответ юзера |
+| `POST` | `/api/session/{code}/answer-result?correct=true` | Результат ответа |
+| `POST` | `/api/session/{code}/new-tour?tour=N` | Новый тур |
+| `POST` | `/api/session/{code}/finish?score=N&total=M` | Завершить игру |

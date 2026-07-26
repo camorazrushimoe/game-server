@@ -1,6 +1,7 @@
 package com.mozgva.quizbot.telegram
 
 import com.mozgva.quizbot.session.SessionManager
+import com.mozgva.quizbot.session.SessionStatus
 import io.ktor.client.*
 import io.ktor.client.call.*
 import io.ktor.client.engine.cio.*
@@ -9,6 +10,7 @@ import io.ktor.client.statement.*
 import io.ktor.http.*
 import kotlinx.coroutines.delay
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
 class BotHandler(
@@ -19,7 +21,12 @@ class BotHandler(
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private val baseUrl = "https://api.telegram.org/bot$token"
 
-    // -- Telegram API модели (минимально) --
+    @Serializable
+    data class SendMessageRequest(
+        val chat_id: String,
+        val text: String,
+        val parse_mode: String = "HTML"
+    )
 
     @Serializable
     data class TgUpdate(
@@ -35,9 +42,7 @@ class BotHandler(
     )
 
     @Serializable
-    data class TgChat(
-        val id: Long = 0
-    )
+    data class TgChat(val id: Long = 0)
 
     @Serializable
     data class TgResponse<T>(
@@ -45,16 +50,7 @@ class BotHandler(
         val result: List<T> = emptyList()
     )
 
-    @Serializable
-    data class SendMessageRequest(
-        val chat_id: String,
-        val text: String,
-        val parse_mode: String = "HTML"
-    )
-
-    // -- Публичный API --
-
-    /** Отправить сообщение в чат (вызывается из API routes) */
+    /** Отправить сообщение в чат */
     suspend fun sendMessage(chatId: Long, text: String) {
         try {
             val body = json.encodeToString(SendMessageRequest.serializer(), SendMessageRequest(chatId.toString(), text))
@@ -62,13 +58,12 @@ class BotHandler(
                 contentType(ContentType.Application.Json)
                 setBody(body)
             }
-            println("[Bot] Сообщение отправлено в chatId=$chatId: $text")
+            println("[Bot] → chatId=$chatId: ${text.take(80)}")
         } catch (e: Exception) {
             println("[Bot] Ошибка отправки: ${e.message}")
         }
     }
 
-    /** Long-polling: слушает сообщения и обрабатывает коды */
     suspend fun startPolling() {
         println("[Bot] Запущен long-polling...")
         var lastUpdateId = 0L
@@ -81,14 +76,12 @@ class BotHandler(
                     handleUpdate(update)
                 }
             } catch (e: Exception) {
-                println("[Bot] Ошибка polling: ${e.message}, переподключаюсь через 5с...")
+                println("[Bot] Ошибка polling: ${e.message}")
                 delay(5_000)
             }
             delay(1_000)
         }
     }
-
-    // -- Приватное --
 
     private suspend fun getUpdates(offset: Long): List<TgUpdate> {
         val response: HttpResponse = client.get("$baseUrl/getUpdates") {
@@ -106,26 +99,67 @@ class BotHandler(
         val text = msg.text ?: return
         val chatId = msg.chat?.id ?: return
 
-        println("[Bot] Получено от chatId=$chatId: $text")
+        println("[Bot] ← chatId=$chatId: $text")
 
-        // Пробуем распарсить 6-значный код
-        val code = text.trim()
-        if (code.length == 6 && code.all { it.isDigit() }) {
-            val connected = sessionManager.connectSession(code, chatId)
+        // Ищем активную сессию по chatId
+        val activeSession = sessionManager.getSessionByChatId(chatId)
+
+        if (activeSession != null) {
+            handleInGameMessage(chatId, text.trim(), activeSession.code)
+        } else {
+            handlePairingMessage(chatId, text.trim())
+        }
+    }
+
+    /** Сообщение без активной сессии — пытаемся спарить по коду */
+    private suspend fun handlePairingMessage(chatId: Long, text: String) {
+        if (text.length == 6 && text.all { it.isDigit() }) {
+            val connected = sessionManager.connectSession(text, chatId)
             if (connected) {
-                sendMessage(chatId, "✅ Соединено! Игра с кодом *$code* подключена.\nТеперь нажми ОК на телевизоре чтобы начать!")
-                println("[Bot] Сессия $code подключена к chatId=$chatId")
+                sendMessage(chatId, "✅ Соединено! Игра с кодом <b>$text</b> подключена.\nТеперь нажми ОК на телевизоре чтобы начать!")
             } else {
-                sendMessage(chatId, "❌ Код $code не найден или уже используется. Проверь код на экране телевизора.")
+                sendMessage(chatId, "❌ Код $text не найден или уже используется.\nПроверь код на экране телевизора.")
             }
         } else {
-            // Любое другое сообщение → дефолтный ответ
             sendMessage(
                 chatId,
                 "👋 Привет! Давай поиграем в Мозгву!\n\n" +
                 "Чтобы начать — запусти игру на телевизоре.\n" +
                 "На экране появится 6-значный код — отправь его сюда."
             )
+        }
+    }
+
+    /** Сообщение в активной игровой сессии */
+    private suspend fun handleInGameMessage(chatId: Long, text: String, code: String) {
+        val session = sessionManager.getSession(code) ?: return
+
+        when (session.status) {
+            SessionStatus.AWAITING_ANSWER -> {
+                // Принимаем ответ!
+                sessionManager.submitAnswer(code, text)
+                sendMessage(chatId, "✅ Ответ принят! Жди результат на телевизоре.")
+            }
+            SessionStatus.ANSWERED -> {
+                sendMessage(chatId, "⏳ Ответ уже принят. Дождись следующего вопроса на телевизоре.")
+            }
+            SessionStatus.BETWEEN_QUESTIONS -> {
+                sendMessage(chatId, "⏸ Сейчас пауза между вопросами. Нажми <b>ОК</b> на телевизоре чтобы перейти к следующему вопросу.")
+            }
+            SessionStatus.PLAYING -> {
+                sendMessage(chatId, "🎮 Игра идёт! Сейчас появится вопрос на телевизоре — напиши ответ сюда.")
+            }
+            SessionStatus.FINISHED -> {
+                sendMessage(
+                    chatId,
+                    "🏁 Игра завершена! Чтобы сыграть ещё — запусти новую игру на телевизоре.\n" +
+                    "На экране появится новый 6-значный код."
+                )
+            }
+            else -> {
+                // WAITING, CONNECTED — не должны сюда попадать, но на всякий случай
+                sendMessage(chatId, "🤔 Неожиданный статус. Попробуй перезапустить игру на телевизоре.")
+            }
         }
     }
 }
