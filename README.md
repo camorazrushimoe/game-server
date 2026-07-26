@@ -1,4 +1,4 @@
-# Quiz Telegram Bot — сервер сопряжения с Pub Quiz TV
+# Quiz Telegram Bot — сервер сопряжения с Мозгва TV
 
 Бот-прослойка между Telegram и Android TV игрой. Создаёт сессии, связывает игроков в Telegram с играми на ТВ через 6-значный код.
 
