@@ -125,7 +125,8 @@ class SessionManager {
     suspend fun finishGame(code: String): Boolean = mutex.withLock {
         val session = sessions[code] ?: return false
         session.status = SessionStatus.FINISHED
-        println("[Session] Игра $code завершена")
+        session.telegramChatId = null  // отвязываем чат, чтобы бот принимал новые коды
+        println("[Session] Игра $code завершена, чат отвязан")
         true
     }
 
