@@ -30,8 +30,9 @@ data class GameSession(
     val code: String,
     var status: SessionStatus,
     var telegramChatId: Long? = null,
-    var lastAnswer: String? = null,     // последний ответ пользователя
-    val createdAt: Instant = Instant.now()
+    var lastAnswer: String? = null,
+    val createdAt: Instant = Instant.now(),
+    var lastActivityAt: Instant = Instant.now()  // обновляется при каждом взаимодействии с ТВ
 )
 
 class SessionManager {
@@ -55,6 +56,11 @@ class SessionManager {
     fun getSessionByChatId(chatId: Long): GameSession? =
         sessions.values.find { it.telegramChatId == chatId }
 
+    /** Обновляет lastActivityAt — сессия активна, не удаляем */
+    private fun touch(code: String) {
+        sessions[code]?.lastActivityAt = Instant.now()
+    }
+
     /** Привязывает Telegram chatId к сессии. Старая сессия с тем же chatId — отвязывается. */
     suspend fun connectSession(code: String, chatId: Long): Boolean = mutex.withLock {
         val session = sessions[code] ?: return false
@@ -71,6 +77,7 @@ class SessionManager {
 
         session.telegramChatId = chatId
         session.status = SessionStatus.CONNECTED
+        session.lastActivityAt = Instant.now()
         println("[Session] Сессия $code подключена к chatId=$chatId")
         true
     }
@@ -80,6 +87,7 @@ class SessionManager {
         val session = sessions[code] ?: return false
         if (session.status != SessionStatus.CONNECTED) return false
         session.status = SessionStatus.PLAYING
+        session.lastActivityAt = Instant.now()
         println("[Session] Игра $code началась!")
         true
     }
@@ -89,6 +97,7 @@ class SessionManager {
         val session = sessions[code] ?: return false
         session.status = SessionStatus.AWAITING_ANSWER
         session.lastAnswer = null
+        session.lastActivityAt = Instant.now()
         println("[Session] $code: ждём ответ...")
         true
     }
@@ -99,6 +108,7 @@ class SessionManager {
         if (session.status != SessionStatus.AWAITING_ANSWER) return false
         session.lastAnswer = answer
         session.status = SessionStatus.ANSWERED
+        session.lastActivityAt = Instant.now()
         println("[Session] $code: получен ответ «$answer»")
         true
     }
@@ -109,6 +119,7 @@ class SessionManager {
         if (session.status != SessionStatus.ANSWERED) return null
         val answer = session.lastAnswer
         session.lastAnswer = null
+        session.lastActivityAt = Instant.now()
         return answer
     }
 
@@ -117,7 +128,15 @@ class SessionManager {
         val session = sessions[code] ?: return false
         session.status = SessionStatus.BETWEEN_QUESTIONS
         session.lastAnswer = null
+        session.lastActivityAt = Instant.now()
         println("[Session] $code: между вопросами")
+        true
+    }
+
+    /** Проверка статуса сессии (polling) — тоже активность */
+    suspend fun touchSession(code: String): Boolean = mutex.withLock {
+        val session = sessions[code] ?: return false
+        session.lastActivityAt = Instant.now()
         true
     }
 
@@ -125,15 +144,19 @@ class SessionManager {
     suspend fun finishGame(code: String): Boolean = mutex.withLock {
         val session = sessions[code] ?: return false
         session.status = SessionStatus.FINISHED
-        session.telegramChatId = null  // отвязываем чат, чтобы бот принимал новые коды
+        session.telegramChatId = null
         println("[Session] Игра $code завершена, чат отвязан")
         true
     }
 
-    /** Удаляет просроченные сессии */
+    /** Удаляет сессии без активности дольше ttlSeconds */
     fun cleanupExpired(ttlSeconds: Long = 300) {
         val cutoff = Instant.now().minusSeconds(ttlSeconds)
-        sessions.entries.removeIf { it.value.createdAt.isBefore(cutoff) }
+        val before = sessions.size
+        sessions.entries.removeIf { it.value.lastActivityAt.isBefore(cutoff) }
+        if (sessions.size < before) {
+            println("[Session] Очистка: удалено ${before - sessions.size} неактивных сессий (старше ${ttlSeconds}с)")
+        }
     }
 
     private fun generateCode(): String {

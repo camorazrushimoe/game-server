@@ -42,7 +42,10 @@ fun Route.apiRoutes(
         val code = call.parameters["code"] ?: ""
         val session = sessionManager.getSession(code)
         if (session == null) call.respond(HttpStatusCode.NotFound, ErrorResponse("Session not found"))
-        else call.respond(SessionResponse(session.code, session.status.name))
+        else {
+            sessionManager.touchSession(code)  // polling тоже активность
+            call.respond(SessionResponse(session.code, session.status.name))
+        }
     }
 
     post("/api/session/{code}/start") {
@@ -121,6 +124,16 @@ fun Route.apiRoutes(
     }
 
     // ── Завершение игры ────────────────────────────────
+
+    /** Keep-alive: ТВ продлевает TTL сессии (на случай длинных пауз между вопросами) */
+    post("/api/session/{code}/ping") {
+        val code = call.parameters["code"] ?: ""
+        if (!sessionManager.touchSession(code)) {
+            call.respond(HttpStatusCode.NotFound, ErrorResponse("Session not found"))
+            return@post
+        }
+        call.respond(SessionResponse(code, "OK"))
+    }
 
     post("/api/session/{code}/finish") {
         val code = call.parameters["code"] ?: ""
