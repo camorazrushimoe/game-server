@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.mozgva.quizbot.ws.GameWebSocketStateMachineTest" tests="13" skipped="0" failures="0" errors="0" timestamp="2026-07-28T18:52:39" hostname="MacBookPro" time="0.032">
+  <properties/>
+  <testcase name="awaitAnswer works from BETWEEN_QUESTIONS" classname="com.mozgva.quizbot.ws.GameWebSocketStateMachineTest" time="0.004"/>
+  <testcase name="finishGame works from BETWEEN_QUESTIONS" classname="com.mozgva.quizbot.ws.GameWebSocketStateMachineTest" time="0.003"/>
+  <testcase name="startGame works from CONNECTED" classname="com.mozgva.quizbot.ws.GameWebSocketStateMachineTest" time="0.002"/>
+  <testcase name="awaitAnswer works from PLAYING" classname="com.mozgva.quizbot.ws.GameWebSocketStateMachineTest" time="0.002"/>
+  <testcase name="createSession always works" classname="com.mozgva.quizbot.ws.GameWebSocketStateMachineTest" time="0.002"/>
+  <testcase name="full game cycle state transitions" classname="com.mozgva.quizbot.ws.GameWebSocketStateMachineTest" time="0.003"/>
+  <testcase name="startGame fails from PLAYING" classname="com.mozgva.quizbot.ws.GameWebSocketStateMachineTest" time="0.003"/>
+  <testcase name="submitAnswer fails from PLAYING" classname="com.mozgva.quizbot.ws.GameWebSocketStateMachineTest" time="0.002"/>
+  <testcase name="awaitAnswer does NOT fail from WAITING (validation on WS level)" classname="com.mozgva.quizbot.ws.GameWebSocketStateMachineTest" time="0.002"/>
+  <testcase name="submitAnswer fails when already ANSWERED" classname="com.mozgva.quizbot.ws.GameWebSocketStateMachineTest" time="0.002"/>
+  <testcase name="betweenQuestions works from ANSWERED" classname="com.mozgva.quizbot.ws.GameWebSocketStateMachineTest" time="0.003"/>
+  <testcase name="startGame fails from WAITING" classname="com.mozgva.quizbot.ws.GameWebSocketStateMachineTest" time="0.001"/>
+  <testcase name="finishGame works from PLAYING" classname="com.mozgva.quizbot.ws.GameWebSocketStateMachineTest" time="0.002"/>
+  <system-out><![CDATA[[Session] 328014: created
+[Session] 328014: WAITING → CONNECTED (chatId=123)
+[Session] 328014: CONNECTED → PLAYING
+[Session] 328014: → AWAITING_ANSWER
+[Session] 328014: ответ «test»
+[Session] 328014: → BETWEEN_QUESTIONS
+[Session] 328014: → AWAITING_ANSWER
+[Session] 578302: created
+[Session] 578302: WAITING → CONNECTED (chatId=123)
+[Session] 578302: CONNECTED → PLAYING
+[Session] 578302: → AWAITING_ANSWER
+[Session] 578302: ответ «test»
+[Session] 578302: → BETWEEN_QUESTIONS
+[Session] 578302: → FINISHED (score=3/6)
+[Session] 538136: created
+[Session] 538136: WAITING → CONNECTED (chatId=123)
+[Session] 538136: CONNECTED → PLAYING
+[Session] 623114: created
+[Session] 623114: WAITING → CONNECTED (chatId=123)
+[Session] 623114: CONNECTED → PLAYING
+[Session] 623114: → AWAITING_ANSWER
+[Session] 211556: created
+[Session] 211613: created
+[Session] 211613: WAITING → CONNECTED (chatId=123)
+[Session] 211613: CONNECTED → PLAYING
+[Session] 211613: → AWAITING_ANSWER
+[Session] 211613: ответ «Paris»
+[Session] 211613: → BETWEEN_QUESTIONS
+[Session] 211613: → AWAITING_ANSWER
+[Session] 211613: ответ «London»
+[Session] 211613: → BETWEEN_QUESTIONS
+[Session] 211613: → FINISHED (score=2/2)
+[Session] 781028: created
+[Session] 781028: WAITING → CONNECTED (chatId=123)
+[Session] 781028: CONNECTED → PLAYING
+[Session] 276225: created
+[Session] 276225: WAITING → CONNECTED (chatId=123)
+[Session] 276225: CONNECTED → PLAYING
+[Session] 443555: created
+[Session] 443555: → AWAITING_ANSWER
+[Session] 687866: created
+[Session] 687866: WAITING → CONNECTED (chatId=123)
+[Session] 687866: CONNECTED → PLAYING
+[Session] 687866: → AWAITING_ANSWER
+[Session] 687866: ответ «test1»
+[Session] 828386: created
+[Session] 828386: WAITING → CONNECTED (chatId=123)
+[Session] 828386: CONNECTED → PLAYING
+[Session] 828386: → AWAITING_ANSWER
+[Session] 828386: ответ «test»
+[Session] 828386: → BETWEEN_QUESTIONS
+[Session] 462403: created
+[Session] 188186: created
+[Session] 188186: WAITING → CONNECTED (chatId=123)
+[Session] 188186: CONNECTED → PLAYING
+[Session] 188186: → FINISHED (score=3/6)
+]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

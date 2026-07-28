@@ -33,7 +33,7 @@ fun main() {
         // Подписываем Telegram на события сервера (EventBus)
         // Пока HTTP API продолжает использовать колбэки для совместимости,
         // но WS будет пушить через EventBus → Telegram тоже слушает
-        EventBus.subscribe { event ->
+        EventBus.instance.subscribe { event ->
             when (event) {
                 is GameEvent.GameStarted -> {
                     val chatId = sessionManager.getSession(event.code)?.telegramChatId ?: return@subscribe

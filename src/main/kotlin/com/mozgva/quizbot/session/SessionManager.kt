@@ -50,7 +50,7 @@ class SessionManager {
         val session = GameSession(code = code, status = SessionStatus.WAITING)
         sessions[code] = session
         println("[Session] $code: created")
-        EventBus.emit(GameEvent.SessionCreated(code))
+        EventBus.instance.emit(GameEvent.SessionCreated(code))
         return session
     }
 
@@ -96,7 +96,7 @@ class SessionManager {
         session.status = SessionStatus.CONNECTED
         session.lastActivityAt = Instant.now()
         println("[Session] $code: WAITING → CONNECTED (chatId=$chatId)")
-        EventBus.emit(GameEvent.PlayerConnected(code, chatId))
+        EventBus.instance.emit(GameEvent.PlayerConnected(code, chatId))
         true
     }
 
@@ -107,7 +107,7 @@ class SessionManager {
         session.status = SessionStatus.PLAYING
         session.lastActivityAt = Instant.now()
         println("[Session] $code: CONNECTED → PLAYING")
-        EventBus.emit(GameEvent.GameStarted(code))
+        EventBus.instance.emit(GameEvent.GameStarted(code))
         true
     }
 
@@ -129,7 +129,7 @@ class SessionManager {
         session.status = SessionStatus.ANSWERED
         session.lastActivityAt = Instant.now()
         println("[Session] $code: ответ «$answer»")
-        EventBus.emit(GameEvent.AnswerSubmitted(code, answer))
+        EventBus.instance.emit(GameEvent.AnswerSubmitted(code, answer))
         true
     }
 
@@ -150,7 +150,7 @@ class SessionManager {
         session.lastAnswer = null
         session.lastActivityAt = Instant.now()
         println("[Session] $code: → BETWEEN_QUESTIONS")
-        EventBus.emit(GameEvent.BetweenQuestions(code))
+        EventBus.instance.emit(GameEvent.BetweenQuestions(code))
         true
     }
 
@@ -168,7 +168,7 @@ class SessionManager {
         session.telegramChatId = null
         session.wsSession = null
         println("[Session] $code: → FINISHED (score=$score/$total)")
-        EventBus.emit(GameEvent.GameFinished(code, score, total))
+        EventBus.instance.emit(GameEvent.GameFinished(code, score, total))
         true
     }
 
@@ -189,7 +189,7 @@ class SessionManager {
         expired.forEach { (code, session) ->
             session.wsSession = null
             sessions.remove(code)
-            EventBus.emit(GameEvent.SessionExpired(code))
+            EventBus.instance.emit(GameEvent.SessionExpired(code))
         }
         if (expired.isNotEmpty()) {
             println("[Session] Очистка: удалено ${expired.size} неактивных сессий (TTL ${ttlSeconds}с)")

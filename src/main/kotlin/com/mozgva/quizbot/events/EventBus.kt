@@ -17,13 +17,21 @@ import kotlinx.coroutines.launch
  *
  * Использует MutableSharedFlow с replay=0 — события получают только
  * активные подписчики (новые подписчики не получают историю).
+ *
+ * @param dispatcher диспетчер корутин (Unconfined для тестов)
  */
-object EventBus {
+class EventBus(
+    private val dispatcher: kotlinx.coroutines.CoroutineDispatcher = kotlinx.coroutines.Dispatchers.Default
+) {
+    companion object {
+        /** Глобальный инстанс для production-кода */
+        val instance = EventBus()
+    }
 
     private val _events = MutableSharedFlow<GameEvent>(extraBufferCapacity = 64)
     val events: SharedFlow<GameEvent> = _events.asSharedFlow()
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val scope = CoroutineScope(SupervisorJob() + dispatcher)
 
     /** Отправить событие */
     fun emit(event: GameEvent) {

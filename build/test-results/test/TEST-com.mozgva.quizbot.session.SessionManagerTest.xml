@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.mozgva.quizbot.session.SessionManagerTest" tests="14" skipped="0" failures="0" errors="0" timestamp="2026-07-28T18:52:39" hostname="MacBookPro" time="0.065">
+  <properties/>
+  <testcase name="getSession returns null for unknown code" classname="com.mozgva.quizbot.session.SessionManagerTest" time="0.003"/>
+  <testcase name="startGame transitions CONNECTED to PLAYING" classname="com.mozgva.quizbot.session.SessionManagerTest" time="0.023"/>
+  <testcase name="cleanupExpired removes old sessions" classname="com.mozgva.quizbot.session.SessionManagerTest" time="0.008"/>
+  <testcase name="createSession generates 6-digit code" classname="com.mozgva.quizbot.session.SessionManagerTest" time="0.002"/>
+  <testcase name="connectSession fails on wrong code" classname="com.mozgva.quizbot.session.SessionManagerTest" time="0.001"/>
+  <testcase name="fetchAnswer returns and clears answer" classname="com.mozgva.quizbot.session.SessionManagerTest" time="0.007"/>
+  <testcase name="reconnectSession returns null for non-existent code" classname="com.mozgva.quizbot.session.SessionManagerTest" time="0.001"/>
+  <testcase name="activeSessions returns count" classname="com.mozgva.quizbot.session.SessionManagerTest" time="0.001"/>
+  <testcase name="finishGame transitions to FINISHED" classname="com.mozgva.quizbot.session.SessionManagerTest" time="0.008"/>
+  <testcase name="connectSession transitions WAITING to CONNECTED" classname="com.mozgva.quizbot.session.SessionManagerTest" time="0.002"/>
+  <testcase name="awaitAnswer transitions to AWAITING_ANSWER" classname="com.mozgva.quizbot.session.SessionManagerTest" time="0.002"/>
+  <testcase name="submitAnswer transitions to ANSWERED" classname="com.mozgva.quizbot.session.SessionManagerTest" time="0.002"/>
+  <testcase name="startGame fails if not CONNECTED" classname="com.mozgva.quizbot.session.SessionManagerTest" time="0.002"/>
+  <testcase name="connectSession fails if not WAITING" classname="com.mozgva.quizbot.session.SessionManagerTest" time="0.002"/>
+  <system-out><![CDATA[[Session] 530270: created
+[Session] 530270: WAITING → CONNECTED (chatId=123)
+[Session] 530270: CONNECTED → PLAYING
+[Session] 500404: created
+[Session] Очистка: удалено 1 неактивных сессий (TTL 300с)
+[Session] Активных сессий: 0
+[Session] 238648: created
+[Session] 213833: created
+[Session] 213833: WAITING → CONNECTED (chatId=123)
+[Session] 213833: CONNECTED → PLAYING
+[Session] 213833: → AWAITING_ANSWER
+[Session] 213833: ответ «Париж»
+[Session] 454573: created
+[Session] 471826: created
+[Session] 121780: created
+[Session] 121780: WAITING → CONNECTED (chatId=123)
+[Session] 121780: CONNECTED → PLAYING
+[Session] 121780: → FINISHED (score=5/6)
+[Session] 210542: created
+[Session] 210542: WAITING → CONNECTED (chatId=123)
+[Session] 347505: created
+[Session] 347505: WAITING → CONNECTED (chatId=123)
+[Session] 347505: CONNECTED → PLAYING
+[Session] 347505: → AWAITING_ANSWER
+[Session] 727727: created
+[Session] 727727: WAITING → CONNECTED (chatId=123)
+[Session] 727727: CONNECTED → PLAYING
+[Session] 727727: → AWAITING_ANSWER
+[Session] 727727: ответ «Париж»
+[Session] 146050: created
+[Session] 121717: created
+[Session] 121717: WAITING → CONNECTED (chatId=123)
+]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

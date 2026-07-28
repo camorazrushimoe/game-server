@@ -26,7 +26,7 @@ fun Route.gameWebSocket(sessionManager: SessionManager) {
 
         // Подписываемся на события игрового сервера (player_connected, answer_received, ...)
         val eventJob = launch {
-            EventBus.events.collect { event ->
+            EventBus.instance.events.collect { event ->
                 when (event) {
                     is GameEvent.PlayerConnected -> {
                         if (event.code == currentCode)
@@ -159,7 +159,7 @@ private suspend fun WebSocketServerSession.handleNextQuestion(
     val tour = msg.tour ?: 1
     val question = msg.question ?: 1
     sessionManager.awaitAnswer(code)
-    EventBus.emit(GameEvent.QuestionAsked(code, tour, question))
+    EventBus.instance.emit(GameEvent.QuestionAsked(code, tour, question))
 }
 
 private suspend fun WebSocketServerSession.handleAnswerResult(
@@ -176,7 +176,7 @@ private suspend fun WebSocketServerSession.handleAnswerResult(
     }
     val correct = msg.correct ?: false
     sessionManager.betweenQuestions(code)
-    EventBus.emit(GameEvent.AnswerResult(code, correct))
+    EventBus.instance.emit(GameEvent.AnswerResult(code, correct))
 }
 
 private suspend fun WebSocketServerSession.handleFinishGame(
