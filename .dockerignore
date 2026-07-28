@@ -1,7 +1,12 @@
 .gradle/
-build/
-!build/libs/game-server-all.jar
-src/
+build/classes/
+build/kotlin/
+build/reports/
+build/test-results/
+build/tmp/
+build/generated/
+!build/libs/*.jar
+src/test/
 .git/
 *.md
 Dockerfile

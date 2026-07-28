@@ -2,7 +2,7 @@ FROM eclipse-temurin:21-jre-alpine
 
 WORKDIR /app
 
-COPY build/libs/game-server-all.jar app.jar
+COPY build/libs/game-server-*-all.jar app.jar
 
 EXPOSE 8080
 
