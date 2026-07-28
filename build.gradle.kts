@@ -1,6 +1,7 @@
 plugins {
     kotlin("jvm") version "2.0.0"
     kotlin("plugin.serialization") version "2.0.0"
+    id("com.github.johnrengelman.shadow") version "8.1.1"
     application
 }
 
@@ -17,6 +18,7 @@ dependencies {
     implementation("io.ktor:ktor-server-core:$ktorVersion")
     implementation("io.ktor:ktor-server-netty:$ktorVersion")
     implementation("io.ktor:ktor-server-content-negotiation:$ktorVersion")
+    implementation("io.ktor:ktor-server-websockets:$ktorVersion")
     implementation("io.ktor:ktor-serialization-kotlinx-json:$ktorVersion")
 
     // Ktor Client (for Telegram API)
@@ -34,4 +36,10 @@ dependencies {
 
 kotlin {
     jvmToolchain(21)
+}
+
+tasks.shadowJar {
+    archiveBaseName.set("game-server")
+    archiveClassifier.set("all")
+    mergeServiceFiles()
 }

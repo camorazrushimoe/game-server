@@ -1,0 +1,9 @@
+.gradle/
+build/
+!build/libs/game-server-all.jar
+src/
+.git/
+*.md
+Dockerfile
+docker-compose.yml
+docs/

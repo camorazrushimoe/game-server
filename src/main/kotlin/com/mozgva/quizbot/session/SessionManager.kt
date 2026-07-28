@@ -1,5 +1,8 @@
 package com.mozgva.quizbot.session
 
+import com.mozgva.quizbot.events.EventBus
+import com.mozgva.quizbot.protocol.GameEvent
+import io.ktor.server.websocket.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.time.Instant
@@ -32,7 +35,8 @@ data class GameSession(
     var telegramChatId: Long? = null,
     var lastAnswer: String? = null,
     val createdAt: Instant = Instant.now(),
-    var lastActivityAt: Instant = Instant.now()  // обновляется при каждом взаимодействии с ТВ
+    var lastActivityAt: Instant = Instant.now(),  // обновляется при каждом взаимодействии с ТВ
+    var wsSession: WebSocketServerSession? = null        // WebSocket-соединение TV (V2)
 )
 
 class SessionManager {
@@ -45,8 +49,21 @@ class SessionManager {
         val code = generateCode()
         val session = GameSession(code = code, status = SessionStatus.WAITING)
         sessions[code] = session
-        println("[Session] Создана сессия: $code")
+        println("[Session] $code: created")
+        EventBus.emit(GameEvent.SessionCreated(code))
         return session
+    }
+
+    /** Привязать WebSocket к сессии (TV подключился) */
+    fun attachWebSocket(code: String, ws: WebSocketServerSession) {
+        sessions[code]?.wsSession = ws
+        println("[WS → TV] $code: ws attached")
+    }
+
+    /** Отвязать WebSocket от сессии (TV отключился) */
+    fun detachWebSocket(code: String) {
+        sessions[code]?.wsSession = null
+        println("[WS] $code: ws detached")
     }
 
     /** Находит сессию по коду */
@@ -78,7 +95,8 @@ class SessionManager {
         session.telegramChatId = chatId
         session.status = SessionStatus.CONNECTED
         session.lastActivityAt = Instant.now()
-        println("[Session] Сессия $code подключена к chatId=$chatId")
+        println("[Session] $code: WAITING → CONNECTED (chatId=$chatId)")
+        EventBus.emit(GameEvent.PlayerConnected(code, chatId))
         true
     }
 
@@ -88,7 +106,8 @@ class SessionManager {
         if (session.status != SessionStatus.CONNECTED) return false
         session.status = SessionStatus.PLAYING
         session.lastActivityAt = Instant.now()
-        println("[Session] Игра $code началась!")
+        println("[Session] $code: CONNECTED → PLAYING")
+        EventBus.emit(GameEvent.GameStarted(code))
         true
     }
 
@@ -98,7 +117,7 @@ class SessionManager {
         session.status = SessionStatus.AWAITING_ANSWER
         session.lastAnswer = null
         session.lastActivityAt = Instant.now()
-        println("[Session] $code: ждём ответ...")
+        println("[Session] $code: → AWAITING_ANSWER")
         true
     }
 
@@ -109,7 +128,8 @@ class SessionManager {
         session.lastAnswer = answer
         session.status = SessionStatus.ANSWERED
         session.lastActivityAt = Instant.now()
-        println("[Session] $code: получен ответ «$answer»")
+        println("[Session] $code: ответ «$answer»")
+        EventBus.emit(GameEvent.AnswerSubmitted(code, answer))
         true
     }
 
@@ -129,7 +149,8 @@ class SessionManager {
         session.status = SessionStatus.BETWEEN_QUESTIONS
         session.lastAnswer = null
         session.lastActivityAt = Instant.now()
-        println("[Session] $code: между вопросами")
+        println("[Session] $code: → BETWEEN_QUESTIONS")
+        EventBus.emit(GameEvent.BetweenQuestions(code))
         true
     }
 
@@ -141,23 +162,43 @@ class SessionManager {
     }
 
     /** Игра завершена */
-    suspend fun finishGame(code: String): Boolean = mutex.withLock {
+    suspend fun finishGame(code: String, score: Int = 0, total: Int = 0): Boolean = mutex.withLock {
         val session = sessions[code] ?: return false
         session.status = SessionStatus.FINISHED
         session.telegramChatId = null
-        println("[Session] Игра $code завершена, чат отвязан")
+        session.wsSession = null
+        println("[Session] $code: → FINISHED (score=$score/$total)")
+        EventBus.emit(GameEvent.GameFinished(code, score, total))
         true
+    }
+
+    /** Reconnect: восстановить WS-соединение для существующей сессии */
+    suspend fun reconnectSession(code: String, ws: WebSocketServerSession): GameSession? = mutex.withLock {
+        val session = sessions[code] ?: return null
+        session.wsSession = ws
+        session.lastActivityAt = Instant.now()
+        println("[Session] $code: reconnected (status=${session.status})")
+        session
     }
 
     /** Удаляет сессии без активности дольше ttlSeconds */
     fun cleanupExpired(ttlSeconds: Long = 300) {
         val cutoff = Instant.now().minusSeconds(ttlSeconds)
         val before = sessions.size
-        sessions.entries.removeIf { it.value.lastActivityAt.isBefore(cutoff) }
-        if (sessions.size < before) {
-            println("[Session] Очистка: удалено ${before - sessions.size} неактивных сессий (старше ${ttlSeconds}с)")
+        val expired = sessions.entries.filter { it.value.lastActivityAt.isBefore(cutoff) }
+        expired.forEach { (code, session) ->
+            session.wsSession = null
+            sessions.remove(code)
+            EventBus.emit(GameEvent.SessionExpired(code))
+        }
+        if (expired.isNotEmpty()) {
+            println("[Session] Очистка: удалено ${expired.size} неактивных сессий (TTL ${ttlSeconds}с)")
+            println("[Session] Активных сессий: ${sessions.size}")
         }
     }
+
+    /** Количество активных сессий (для health check) */
+    fun activeSessions(): Int = sessions.size
 
     private fun generateCode(): String {
         val first = Random.nextInt(1, 9)
