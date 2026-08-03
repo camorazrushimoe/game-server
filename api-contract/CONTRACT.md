@@ -1,4 +1,7 @@
-# API-контракт между Pub Quiz TV и Telegram-ботом
+# API-контракт между Pub Quiz TV и Game Server
+
+> ⚠️ **HTTP API — legacy.** Основной протокол V2: WebSocket (`ws/GameWebSocket.kt`, `protocol/Messages.kt`).
+> HTTP API (`api-contract/BotApi.kt`) будет удалён после стабилизации WS.
 
 📁 `api-contract/src/main/kotlin/mozgva/api/BotApi.kt`
 

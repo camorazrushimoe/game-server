@@ -511,16 +511,17 @@ val botApi = if (useWebSocket) WsBotApi() else KtorBotApi(app)
 
 ## 8. План действий (ближайшие шаги)
 
-- [ ] 1. Утвердить эту спецификацию
-- [ ] 2. Добавить WebSocket в Ktor-сервер (бот) — `GameWebSocket.kt`
-- [ ] 3. Добавить `EventBus` и event-driven `SessionManager`
-- [ ] 4. Реализовать `WsBotApi` на TV-стороне
-- [ ] 5. Интегрировать `WsBotApi` в `GameViewModel` с feature flag
-- [ ] 6. Протестировать на эмуляторе (`ws://10.0.2.2:8080/ws`)
-- [ ] 7. Dockerfile + docker-compose.yml
-- [ ] 8. Протестировать локально через Docker
-- [ ] 9. (devops) Деплой на VPS + домен
-- [ ] 10. Переключить TV на `wss://quiz.example.com/ws`
+- [x] 1. Утвердить эту спецификацию
+- [x] 2. Добавить WebSocket в Ktor-сервер (бот) — `GameWebSocket.kt`
+- [x] 3. Добавить `EventBus` и event-driven `SessionManager`
+- [x] 4. Реализовать `WsBotApi` на TV-стороне
+- [x] 5. Интегрировать `WsBotApi` в `GameViewModel` с feature flag
+- [x] 6. Протестировать на эмуляторе (`ws://10.0.2.2:8080/ws`)
+- [x] 7. Dockerfile + docker-compose.yml
+- [x] 8. Протестировать локально через Docker
+- [x] 9. Смерджить в master
+- [ ] 10. (devops) Деплой на VPS + домен
+- [ ] 11. Переключить TV на `wss://quiz.example.com/ws`
 
 ---
 
