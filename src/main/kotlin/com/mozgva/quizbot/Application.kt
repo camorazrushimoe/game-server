@@ -1,6 +1,5 @@
 package com.mozgva.quizbot
 
-import com.mozgva.quizbot.api.apiRoutes
 import com.mozgva.quizbot.events.EventBus
 import com.mozgva.quizbot.protocol.GameEvent
 import com.mozgva.quizbot.session.SessionManager
@@ -63,30 +62,6 @@ fun main() {
         botHandler = null
     }
 
-    // Колбэки для HTTP API → Telegram (существующий механизм, остаётся для обратной совместимости)
-    val onGameStarted: suspend (Long) -> Unit = { chatId ->
-        botHandler?.sendMessage(chatId, "🎮 Игра началась! Сейчас появится первый вопрос — напиши ответ сюда.")
-    }
-
-    val onQuestionAsked: suspend (Long, Int, Int) -> Unit = { chatId, tour, question ->
-        botHandler?.sendMessage(chatId, "📺 <b>Тур $tour · Вопрос $question</b>\nЖду твой ответ!")
-    }
-
-    val onAnswerReceived: suspend (Long, Boolean) -> Unit = { chatId, correct ->
-        botHandler?.let {
-            if (correct) it.sendMessage(chatId, "✅ <b>Правильно!</b> Молодец! 🎉")
-            else it.sendMessage(chatId, "❌ <b>Неправильно.</b> Смотри правильный ответ на телевизоре.")
-        }
-    }
-
-    val onTourStarted: suspend (Long, Int) -> Unit = { chatId, tour ->
-        botHandler?.sendMessage(chatId, "🏆 <b>Тур $tour</b> начинается! Смотри на телевизор.")
-    }
-
-    val onGameFinished: suspend (Long, Int, Int) -> Unit = { chatId, score, total ->
-        botHandler?.sendMessage(chatId, "🏁 <b>Игра завершена!</b>\nСчёт: $score из $total\n\nЧтобы сыграть ещё — запусти новую игру на телевизоре.")
-    }
-
     val serverStartTime = Instant.now()
 
     val server = embeddedServer(Netty, port = 8080) {
@@ -106,16 +81,12 @@ fun main() {
                 )
             }
 
-            // HTTP API (существующий, для обратной совместимости)
-            apiRoutes(sessionManager, onGameStarted, onQuestionAsked, onAnswerReceived, onTourStarted, onGameFinished)
-
-            // WebSocket API (новый, V2)
+            // WebSocket API
             gameWebSocket(sessionManager)
         }
     }.start(wait = false)
 
     println("=== Mozgva Game Server ===")
-    println("HTTP API:  http://0.0.0.0:8080")
     println("WebSocket: ws://0.0.0.0:8080/ws")
     println("Health:    http://0.0.0.0:8080/health")
     println("Telegram:  ${if (botHandler != null) "OK" else "DISABLED"}")
