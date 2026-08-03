@@ -4,11 +4,6 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runTest
 import kotlin.test.*
 
-/**
- * Тесты SessionManager: переходы состояний, создание/завершение сессий.
- *
- * EventBus-интеграция тестируется в EventBusTest отдельно.
- */
 @OptIn(ExperimentalCoroutinesApi::class)
 class SessionManagerTest {
 
@@ -29,74 +24,127 @@ class SessionManagerTest {
         assertNull(manager.getSession("000000"))
     }
 
-    // ── Pairing (connectSession) ──
+    // ── Лобби: добавление игроков ──
 
     @Test
-    fun `connectSession transitions WAITING to CONNECTED`() = runTest {
+    fun `addPlayerToLobby transitions WAITING to LOBBY`() = runTest {
         val session = manager.createSession()
-        val result = manager.connectSession(session.code, 123L)
-        assertTrue(result)
-        assertEquals(SessionStatus.CONNECTED, manager.getSession(session.code)?.status)
-        assertEquals(123L, manager.getSession(session.code)?.telegramChatId)
+        val playerId = manager.addPlayerToLobby(session.code, 123L, "user1")
+        assertNotNull(playerId)
+        assertEquals(SessionStatus.LOBBY, manager.getSession(session.code)?.status)
+        assertEquals(1, manager.getSession(session.code)?.playerCount)
     }
 
     @Test
-    fun `connectSession fails on wrong code`() = runTest {
-        assertFalse(manager.connectSession("000000", 123L))
+    fun `addPlayerToLobby fails on wrong code`() = runTest {
+        assertNull(manager.addPlayerToLobby("000000", 123L, "user1"))
     }
 
     @Test
-    fun `connectSession fails if not WAITING`() = runTest {
+    fun `addPlayerToLobby supports up to MAX_PLAYERS`() = runTest {
         val session = manager.createSession()
-        manager.connectSession(session.code, 123L) // → CONNECTED
-        assertFalse(manager.connectSession(session.code, 456L))
+        for (i in 1..SessionManager.MAX_PLAYERS) {
+            val pid = manager.addPlayerToLobby(session.code, i.toLong(), "user$i")
+            assertNotNull(pid, "player $i should join")
+        }
+        // 6-й — отказ
+        assertNull(manager.addPlayerToLobby(session.code, 999L, "extra"))
+        assertEquals(SessionManager.MAX_PLAYERS, manager.getSession(session.code)?.playerCount)
     }
 
-    // ── Игровой цикл ──
+    @Test
+    fun `addPlayerToLobby fails if game already started`() = runTest {
+        val session = manager.createSession()
+        manager.addPlayerToLobby(session.code, 123L, "user1")
+        manager.startGame(session.code)
+        assertNull(manager.addPlayerToLobby(session.code, 456L, "user2"))
+    }
+
+    // ── Название команды ──
 
     @Test
-    fun `startGame transitions CONNECTED to PLAYING`() = runTest {
+    fun `setTeamName updates player name`() = runTest {
         val session = manager.createSession()
-        manager.connectSession(session.code, 123L)
+        val playerId = manager.addPlayerToLobby(session.code, 123L, "user1")!!
+        assertTrue(manager.setTeamName(session.code, playerId, "Мозгвичи"))
+        assertEquals("Мозгвичи", manager.getSession(session.code)?.players?.find { it.id == playerId }?.teamName)
+    }
+
+    // ── Старт игры ──
+
+    @Test
+    fun `startGame transitions LOBBY to PLAYING`() = runTest {
+        val session = manager.createSession()
+        manager.addPlayerToLobby(session.code, 123L, "user1")
         assertTrue(manager.startGame(session.code))
         assertEquals(SessionStatus.PLAYING, manager.getSession(session.code)?.status)
     }
 
     @Test
-    fun `startGame fails if not CONNECTED`() = runTest {
+    fun `startGame fails if not LOBBY or WAITING`() = runTest {
         val session = manager.createSession()
-        assertFalse(manager.startGame(session.code))
+        manager.addPlayerToLobby(session.code, 123L, "user1")
+        manager.startGame(session.code) // → PLAYING
+        assertFalse(manager.startGame(session.code)) // двойной start
     }
+
+    // ── Игровой цикл ──
 
     @Test
     fun `awaitAnswer transitions to AWAITING_ANSWER`() = runTest {
         val session = manager.createSession()
-        manager.connectSession(session.code, 123L)
+        val playerId = manager.addPlayerToLobby(session.code, 123L, "user1")!!
         manager.startGame(session.code)
         assertTrue(manager.awaitAnswer(session.code))
         assertEquals(SessionStatus.AWAITING_ANSWER, manager.getSession(session.code)?.status)
     }
 
     @Test
-    fun `submitAnswer transitions to ANSWERED`() = runTest {
+    fun `submitAnswer with single player transitions to ANSWERED`() = runTest {
         val session = manager.createSession()
-        manager.connectSession(session.code, 123L)
+        val playerId = manager.addPlayerToLobby(session.code, 123L, "user1")!!
         manager.startGame(session.code)
         manager.awaitAnswer(session.code)
-        assertTrue(manager.submitAnswer(session.code, "Париж"))
+
+        val allAnswered = manager.submitAnswer(session.code, playerId, "Париж")
+        assertTrue(allAnswered) // единственный игрок → сразу ANSWERED
         assertEquals(SessionStatus.ANSWERED, manager.getSession(session.code)?.status)
     }
 
     @Test
-    fun `fetchAnswer returns and clears answer`() = runTest {
+    fun `submitAnswer with multiple players waits for all`() = runTest {
         val session = manager.createSession()
-        manager.connectSession(session.code, 123L)
+        val p1 = manager.addPlayerToLobby(session.code, 111L, "u1")!!
+        val p2 = manager.addPlayerToLobby(session.code, 222L, "u2")!!
         manager.startGame(session.code)
         manager.awaitAnswer(session.code)
-        manager.submitAnswer(session.code, "Париж")
 
-        assertEquals("Париж", manager.fetchAnswer(session.code))
-        assertNull(manager.fetchAnswer(session.code)) // уже очищен
+        // Первый отвечает
+        val firstResult = manager.submitAnswer(session.code, p1, "Париж")
+        assertFalse(firstResult) // ещё не все
+        assertEquals(SessionStatus.AWAITING_ANSWER, manager.getSession(session.code)?.status)
+
+        // Второй отвечает
+        val secondResult = manager.submitAnswer(session.code, p2, "Лондон")
+        assertTrue(secondResult) // все ответили
+        assertEquals(SessionStatus.ANSWERED, manager.getSession(session.code)?.status)
+    }
+
+    @Test
+    fun `submitAnswer fails if not AWAITING_ANSWER`() = runTest {
+        val session = manager.createSession()
+        val playerId = manager.addPlayerToLobby(session.code, 123L, "user1")!!
+        manager.startGame(session.code) // PLAYING
+        assertFalse(manager.submitAnswer(session.code, playerId, "test"))
+    }
+
+    @Test
+    fun `submitAnswer ignores wrong playerId`() = runTest {
+        val session = manager.createSession()
+        val playerId = manager.addPlayerToLobby(session.code, 123L, "user1")!!
+        manager.startGame(session.code)
+        manager.awaitAnswer(session.code)
+        assertFalse(manager.submitAnswer(session.code, 999, "test"))
     }
 
     // ── Завершение игры ──
@@ -104,7 +152,7 @@ class SessionManagerTest {
     @Test
     fun `finishGame transitions to FINISHED`() = runTest {
         val session = manager.createSession()
-        manager.connectSession(session.code, 123L)
+        manager.addPlayerToLobby(session.code, 123L, "user1")
         manager.startGame(session.code)
         assertTrue(manager.finishGame(session.code, 5, 6))
         assertEquals(SessionStatus.FINISHED, manager.getSession(session.code)?.status)
@@ -135,11 +183,16 @@ class SessionManagerTest {
         assertEquals(2, manager.activeSessions())
     }
 
-    // ── Reconnect ──
+    // ── Between questions ──
 
     @Test
-    fun `reconnectSession returns null for non-existent code`() = runTest {
-        // TODO #WS-TEST: добавить тест reconnect с мок-WS
-        assertNull(manager.getSession("nonexistent"))
+    fun `betweenQuestions works from ANSWERED`() = runTest {
+        val session = manager.createSession()
+        val playerId = manager.addPlayerToLobby(session.code, 123L, "user1")!!
+        manager.startGame(session.code)
+        manager.awaitAnswer(session.code)
+        manager.submitAnswer(session.code, playerId, "Париж")
+        assertTrue(manager.betweenQuestions(session.code))
+        assertEquals(SessionStatus.BETWEEN_QUESTIONS, manager.getSession(session.code)?.status)
     }
 }

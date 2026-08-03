@@ -1,9 +1,7 @@
 package com.mozgva.quizbot.ws
 
 import com.mozgva.quizbot.events.EventBus
-import com.mozgva.quizbot.protocol.ClientMessage
-import com.mozgva.quizbot.protocol.GameEvent
-import com.mozgva.quizbot.protocol.ServerMessage
+import com.mozgva.quizbot.protocol.*
 import com.mozgva.quizbot.session.SessionManager
 import com.mozgva.quizbot.session.SessionStatus
 import io.ktor.server.routing.*
@@ -13,44 +11,63 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.ClosedReceiveChannelException
 
 /**
- * WebSocket-обработчик для TV-клиента.
+ * WebSocket-обработчик для TV-клиента (V3: мультиплеер).
  *
- * Один WebSocket на всю игровую сессию.
+ * Один WebSocket на игровую сессию.
  * Принимает ClientMessage, валидирует state machine, вызывает SessionManager,
- * и пушит ServerMessage обратно через тот же сокет.
+ * и пушит ServerMessage обратно.
  */
 fun Route.gameWebSocket(sessionManager: SessionManager) {
     webSocket("/ws") {
 
         var currentCode: String? = null
 
-        // Подписываемся на события игрового сервера (player_connected, answer_received, ...)
+        // Подписываемся на события EventBus
         val eventJob = launch {
             EventBus.instance.events.collect { event ->
                 when (event) {
-                    is GameEvent.PlayerConnected -> {
+                    is GameEvent.PlayerJoinedLobby -> {
+                        if (event.code == currentCode) {
+                            val session = sessionManager.getSession(event.code)
+                            val player = session?.players?.find { it.id == event.playerId }
+                            sendToTv(ServerMessage.playerJoined(
+                                event.code, event.playerId, event.username, player?.teamName
+                            ))
+                            // И полный список
+                            session?.let {
+                                sendToTv(ServerMessage.lobbyUpdate(event.code, it.players.map { p -> p.toInfo() }))
+                            }
+                        }
+                    }
+                    is GameEvent.TeamNameSet -> {
                         if (event.code == currentCode)
-                            sendToTv(ServerMessage.playerConnected(event.code))
+                            sendToTv(ServerMessage.teamNameSet(event.code, event.playerId, event.teamName))
                     }
                     is GameEvent.AnswerSubmitted -> {
+                        if (event.code == currentCode) {
+                            val session = sessionManager.getSession(event.code)
+                            val player = session?.players?.find { it.id == event.playerId }
+                            sendToTv(ServerMessage.answerReceivedMulti(
+                                event.code, event.playerId,
+                                player?.teamName ?: "???", event.answer
+                            ))
+                        }
+                    }
+                    is GameEvent.AllAnswersIn -> {
                         if (event.code == currentCode)
-                            sendToTv(ServerMessage.answerReceived(event.code, event.answer))
+                            sendToTv(ServerMessage.allAnswered(event.code, event.answers))
                     }
                     is GameEvent.SessionExpired -> {
                         if (event.code == currentCode)
                             sendToTv(ServerMessage.sessionExpired(event.code))
                     }
-                    is GameEvent.PlayerDisconnected -> {
-                        if (event.code == currentCode)
-                            sendToTv(ServerMessage.playerDisconnected(event.code))
-                    }
-                    else -> { /* остальные события не для WS */ }
+                    else -> {}
                 }
             }
         }
 
         try {
-            println("[WS] ← connected")
+            println("[WS] ← connected (V3 multiplayer)")
             for (frame in incoming) {
                 if (frame !is Frame.Text) continue
 
@@ -72,7 +89,7 @@ fun Route.gameWebSocket(sessionManager: SessionManager) {
                         "next_question" -> handleNextQuestion(msg, sessionManager)
                         "answer_result" -> handleAnswerResult(msg, sessionManager)
                         "finish_game" -> handleFinishGame(msg, sessionManager)
-                        "ping" -> sendToTv(ServerMessage.pong(msg.code ?: currentCode ?: ""))
+                        "ping" -> { sendToTv(ServerMessage.pong(msg.code ?: currentCode ?: "")); touchSession(msg, sessionManager) }
                         else -> sendToTv(ServerMessage.error(currentCode, "Unknown message type: ${msg.type}"))
                     }
                 } catch (e: InvalidStateException) {
@@ -94,7 +111,7 @@ fun Route.gameWebSocket(sessionManager: SessionManager) {
     }
 }
 
-// ── Обработчики сообщений (extension на WebSocketServerSession) ──
+// ── Обработчики сообщений ──────────────────────────────
 
 private suspend fun WebSocketServerSession.handleCreateSession(
     sessionManager: SessionManager,
@@ -123,9 +140,15 @@ private suspend fun WebSocketServerSession.handleReconnect(
     setCode(code)
     sendToTv(ServerMessage.reconnected(code, session.status.name))
 
-    // Если ответ уже получен (пока TV переподключался) — сразу пушим
-    if (session.status == SessionStatus.ANSWERED && session.lastAnswer != null) {
-        sendToTv(ServerMessage.answerReceived(code, session.lastAnswer!!))
+    // Восстанавливаем состояние лобби
+    if (session.status == SessionStatus.LOBBY) {
+        sendToTv(ServerMessage.lobbyUpdate(code, session.players.map { it.toInfo() }))
+    }
+
+    // Если уже все ответили — сразу пушим
+    if (session.status == SessionStatus.ANSWERED) {
+        val answers = session.answersReceived.map { AnswerInfo(it.key, it.value) }
+        sendToTv(ServerMessage.allAnswered(code, answers))
     }
 }
 
@@ -136,9 +159,11 @@ private suspend fun WebSocketServerSession.handleStartGame(
     val code = msg.code ?: throw InvalidStateException("Missing 'code'")
     val session = sessionManager.getSession(code)
         ?: throw InvalidStateException("Session not found")
-    if (session.status != SessionStatus.CONNECTED) {
+
+    // V3: LOBBY или WAITING → PLAYING
+    if (session.status != SessionStatus.LOBBY && session.status != SessionStatus.WAITING) {
         throw InvalidStateException(
-            "Invalid state for 'start_game': expected CONNECTED, got ${session.status}"
+            "Invalid state for 'start_game': expected LOBBY/WAITING, got ${session.status}"
         )
     }
     sessionManager.startGame(code)
@@ -151,20 +176,25 @@ private suspend fun WebSocketServerSession.handleNextQuestion(
     val code = msg.code ?: throw InvalidStateException("Missing 'code'")
     val session = sessionManager.getSession(code)
         ?: throw InvalidStateException("Session not found")
-    if (session.status != SessionStatus.PLAYING 
+
+    if (session.status != SessionStatus.PLAYING
         && session.status != SessionStatus.BETWEEN_QUESTIONS
-        && session.status != SessionStatus.ANSWERED) {  // ← принимаем если answer_result запоздал
+        && session.status != SessionStatus.ANSWERED) {
         throw InvalidStateException(
             "Invalid state for 'next_question': expected PLAYING/BETWEEN_QUESTIONS/ANSWERED, got ${session.status}"
         )
     }
-    if (session.status == SessionStatus.ANSWERED) {
-        println("[WS] ⚠️ next_question при ANSWERED — форсируем BETWEEN_QUESTIONS перед AWAITING_ANSWER")
+
+    // Переход между вопросами (если нужно)
+    if (session.status != SessionStatus.PLAYING) {
         sessionManager.betweenQuestions(code)
+        sessionManager.awaitAnswer(code)
+    } else {
+        sessionManager.awaitAnswer(code)
     }
+
     val tour = msg.tour ?: 1
     val question = msg.question ?: 1
-    sessionManager.awaitAnswer(code)
     EventBus.instance.emit(GameEvent.QuestionAsked(code, tour, question))
 }
 
@@ -175,24 +205,27 @@ private suspend fun WebSocketServerSession.handleAnswerResult(
     val code = msg.code ?: throw InvalidStateException("Missing 'code'")
     val session = sessionManager.getSession(code)
         ?: throw InvalidStateException("Session not found")
-    
-    val correct = msg.correct ?: false
-    
+
+    // V3: принимаем массив результатов
+    val results = msg.results
+
     when (session.status) {
-        SessionStatus.ANSWERED -> {
-            // Нормальный путь
-            sessionManager.betweenQuestions(code)
-            EventBus.instance.emit(GameEvent.AnswerResult(code, correct))
-        }
+        SessionStatus.ANSWERED,
         SessionStatus.AWAITING_ANSWER -> {
-            // Рассинхрон: answer_result пришёл, а submitAnswer — нет (или не завершился)
-            // Принимаем результат и идём дальше
-            println("[WS] ⚠️ answer_result при AWAITING_ANSWER — форсируем переход")
+            if (results != null) {
+                // Мультиплеер: пушим результаты по каждому игроку
+                for (r in results) {
+                    EventBus.instance.emit(GameEvent.AnswerResult(code, r.playerId, r.correct))
+                }
+            } else {
+                // Соло-игра (обратная совместимость)
+                val correct = msg.correct ?: false
+                val playerId = session.players.firstOrNull()?.id ?: 0
+                EventBus.instance.emit(GameEvent.AnswerResult(code, playerId, correct))
+            }
             sessionManager.betweenQuestions(code)
-            EventBus.instance.emit(GameEvent.AnswerResult(code, correct))
         }
         SessionStatus.BETWEEN_QUESTIONS -> {
-            // Уже в BETWEEN_QUESTIONS — дубликат answer_result, игнорируем
             println("[WS] ⚠️ answer_result при BETWEEN_QUESTIONS — игнорируем (дубликат)")
         }
         else -> {
@@ -210,14 +243,21 @@ private suspend fun WebSocketServerSession.handleFinishGame(
     val code = msg.code ?: throw InvalidStateException("Missing 'code'")
     val session = sessionManager.getSession(code)
         ?: throw InvalidStateException("Session not found")
-    if (session.status != SessionStatus.PLAYING && session.status != SessionStatus.BETWEEN_QUESTIONS) {
+
+    if (session.status != SessionStatus.PLAYING
+        && session.status != SessionStatus.BETWEEN_QUESTIONS
+        && session.status != SessionStatus.LOBBY) {
         throw InvalidStateException(
-            "Invalid state for 'finish_game': expected PLAYING/BETWEEN_QUESTIONS, got ${session.status}"
+            "Invalid state for 'finish_game': expected PLAYING/BETWEEN_QUESTIONS/LOBBY, got ${session.status}"
         )
     }
     val score = msg.score ?: 0
     val total = msg.total ?: 0
     sessionManager.finishGame(code, score, total)
+}
+
+private suspend fun touchSession(msg: ClientMessage, sessionManager: SessionManager) {
+    msg.code?.let { sessionManager.getSession(it)?.let { s -> s.lastActivityAt = java.time.Instant.now() } }
 }
 
 // ── Хелперы ────────────────────────────────────────────

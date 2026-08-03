@@ -30,29 +30,40 @@ fun main() {
         botHandler = handler
 
         // Подписываем Telegram на события сервера (EventBus)
-        // Пока HTTP API продолжает использовать колбэки для совместимости,
-        // но WS будет пушить через EventBus → Telegram тоже слушает
         EventBus.instance.subscribe { event ->
             when (event) {
                 is GameEvent.GameStarted -> {
-                    val chatId = sessionManager.getSession(event.code)?.telegramChatId ?: return@subscribe
-                    handler.sendMessage(chatId, "🎮 Игра началась! Сейчас появится первый вопрос — напиши ответ сюда.")
+                    val session = sessionManager.getSession(event.code) ?: return@subscribe
+                    for (player in session.players) {
+                        handler.sendMessage(player.chatId, "🎮 Игра началась! Сейчас появится первый вопрос — напиши ответ сюда.\n\nТвоя команда: <b>${player.teamName ?: "???"}</b>")
+                    }
                 }
                 is GameEvent.QuestionAsked -> {
-                    val chatId = sessionManager.getSession(event.code)?.telegramChatId ?: return@subscribe
-                    handler.sendMessage(chatId, "📺 <b>Тур ${event.tour} · Вопрос ${event.question}</b>\nЖду твой ответ!")
+                    val session = sessionManager.getSession(event.code) ?: return@subscribe
+                    for (player in session.players) {
+                        handler.sendMessage(player.chatId, "📺 <b>Тур ${event.tour} · Вопрос ${event.question}</b>\nЖду твой ответ!")
+                    }
                 }
                 is GameEvent.AnswerResult -> {
-                    val chatId = sessionManager.getSession(event.code)?.telegramChatId ?: return@subscribe
+                    val session = sessionManager.getSession(event.code) ?: return@subscribe
+                    val player = session.players.find { it.id == event.playerId } ?: return@subscribe
                     if (event.correct) {
-                        handler.sendMessage(chatId, "✅ <b>Правильно!</b> Молодец! 🎉")
+                        handler.sendMessage(player.chatId, "✅ <b>Правильно!</b> Молодец! 🎉")
                     } else {
-                        handler.sendMessage(chatId, "❌ <b>Неправильно.</b> Смотри правильный ответ на телевизоре.")
+                        handler.sendMessage(player.chatId, "❌ <b>Неправильно.</b> Смотри правильный ответ на телевизоре.")
                     }
                 }
                 is GameEvent.GameFinished -> {
-                    val chatId = sessionManager.getSession(event.code)?.telegramChatId ?: return@subscribe
-                    handler.sendMessage(chatId, "🏁 <b>Игра завершена!</b>\nСчёт: ${event.score} из ${event.total}\n\nЧтобы сыграть ещё — запусти новую игру на телевизоре.")
+                    val session = sessionManager.getSession(event.code) ?: return@subscribe
+                    for (player in session.players.sortedByDescending { it.score }) {
+                        val medal = when (session.players.sortedByDescending { it.score }.indexOf(player)) {
+                            0 -> "🥇"
+                            1 -> "🥈"
+                            2 -> "🥉"
+                            else -> "  "
+                        }
+                        handler.sendMessage(player.chatId, "🏁 <b>Игра завершена!</b>\n$medal Команда <b>${player.teamName ?: "???"}</b>: ${player.score} очков\n\nЧтобы сыграть ещё — запусти новую игру на телевизоре.")
+                    }
                 }
                 else -> {}
             }

@@ -21,6 +21,11 @@ class BotHandler(
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private val baseUrl = "https://api.telegram.org/bot$token"
 
+    // ── Состояние бота: ждём название команды ────────
+
+    /** chatId → код сессии, для которой ждём название команды */
+    private val awaitingTeamName = mutableMapOf<Long, String>()
+
     @Serializable
     data class SendMessageRequest(
         val chat_id: String,
@@ -50,7 +55,6 @@ class BotHandler(
         val result: List<T> = emptyList()
     )
 
-    /** Отправить сообщение в чат */
     suspend fun sendMessage(chatId: Long, text: String) {
         try {
             val body = json.encodeToString(SendMessageRequest.serializer(), SendMessageRequest(chatId.toString(), text))
@@ -65,7 +69,7 @@ class BotHandler(
     }
 
     suspend fun startPolling() {
-        println("[Bot] Запущен long-polling...")
+        println("[Bot] Запущен long-polling (V3 multiplayer)...")
         var lastUpdateId = 0L
 
         while (true) {
@@ -96,42 +100,28 @@ class BotHandler(
 
     private suspend fun handleUpdate(update: TgUpdate) {
         val msg = update.message ?: return
-        val text = msg.text ?: return
+        val text = msg.text?.trim() ?: return
         val chatId = msg.chat?.id ?: return
 
         println("[Bot] ← chatId=$chatId: $text")
 
-        // 6-значный код — всегда пытаемся начать новую игру
-        if (text.length == 6 && text.all { it.isDigit() }) {
-            // Завершаем старую сессию этого chatId, если есть
-            val oldSession = sessionManager.getSessionByChatId(chatId)
-            if (oldSession != null && oldSession.status != SessionStatus.FINISHED) {
-                sessionManager.finishGame(oldSession.code)
-                println("[Bot] chatId=$chatId: старая сессия ${oldSession.code} завершена, начинаем новую $text")
-            }
-            handlePairingMessage(chatId, text)
+        // 1. Ждём название команды?
+        val pendingCode = awaitingTeamName[chatId]
+        if (pendingCode != null) {
+            handleTeamName(chatId, text, pendingCode)
             return
         }
 
-        // Ищем активную сессию по chatId
-        val activeSession = sessionManager.getSessionByChatId(chatId)
-
-        if (activeSession != null) {
-            handleInGameMessage(chatId, text.trim(), activeSession.code)
-        } else {
-            handlePairingMessage(chatId, text.trim())
-        }
-    }
-
-    /** Сообщение без активной сессии — пытаемся спарить по коду */
-    private suspend fun handlePairingMessage(chatId: Long, text: String) {
+        // 2. 6-значный код — пытаемся зайти в лобби
         if (text.length == 6 && text.all { it.isDigit() }) {
-            val connected = sessionManager.connectSession(text, chatId)
-            if (connected) {
-                sendMessage(chatId, "✅ Соединено! Игра с кодом <b>$text</b> подключена.\nТеперь нажми ОК на телевизоре чтобы начать!")
-            } else {
-                sendMessage(chatId, "❌ Код $text не найден или уже используется.\nПроверь код на экране телевизора.")
-            }
+            handleLobbyJoin(chatId, text, msg)
+            return
+        }
+
+        // 3. Игровое сообщение (ответ на вопрос)
+        val activeSession = sessionManager.getSessionByChatId(chatId)
+        if (activeSession != null) {
+            handleInGameMessage(chatId, text, activeSession.code, activeSession)
         } else {
             sendMessage(
                 chatId,
@@ -142,39 +132,84 @@ class BotHandler(
         }
     }
 
-    /** Сообщение в активной игровой сессии */
-    private suspend fun handleInGameMessage(chatId: Long, text: String, code: String) {
-        val session = sessionManager.getSession(code) ?: return
+    // ── Вход в лобби ─────────────────────────────────
+
+    private suspend fun handleLobbyJoin(chatId: Long, code: String, msg: TgMessage) {
+        val username = msg.chat?.id?.toString()?.takeLast(4) ?: "???"
+
+        // Пробуем добавить игрока
+        val playerId = sessionManager.addPlayerToLobby(code, chatId, username)
+
+        if (playerId != null) {
+            // Успешно! Просим название команды
+            awaitingTeamName[chatId] = code
+            sendMessage(chatId, "✅ Ты в лобби! Игра с кодом <b>$code</b>.\n\nПридумайте название вашей команды:")
+        } else {
+            val session = sessionManager.getSession(code)
+            when {
+                session == null -> sendMessage(chatId, "❌ Код <b>$code</b> не найден. Проверь код на экране телевизора.")
+                session.status != SessionStatus.WAITING && session.status != SessionStatus.LOBBY ->
+                    sendMessage(chatId, "❌ Игра <b>$code</b> уже началась. Новые игроки не принимаются.")
+                session.playerCount >= SessionManager.MAX_PLAYERS ->
+                    sendMessage(chatId, "❌ Лобби <b>$code</b> заполнено (максимум ${SessionManager.MAX_PLAYERS} команд).")
+                else -> sendMessage(chatId, "❌ Не удалось подключиться к игре <b>$code</b>.")
+            }
+        }
+    }
+
+    // ── Название команды ─────────────────────────────
+
+    private suspend fun handleTeamName(chatId: Long, name: String, code: String) {
+        if (name.length > 30) {
+            sendMessage(chatId, "📝 Название слишком длинное. Придумай покороче (до 30 символов):")
+            return
+        }
+
+        val session = sessionManager.getSession(code)
+        val player = session?.players?.find { it.chatId == chatId }
+
+        if (player != null && sessionManager.setTeamName(code, player.id, name)) {
+            awaitingTeamName.remove(chatId)
+            val playerCount = session.playerCount
+            val allNamed = session.allNamed()
+            sendMessage(
+                chatId,
+                "🎉 Команда <b>$name</b> зарегистрирована!\n\n" +
+                if (allNamed) "Все команды готовы! Жми <b>«Начать игру»</b> на телевизоре."
+                else "Ждём остальных игроков... ($playerCount/${SessionManager.MAX_PLAYERS})"
+            )
+        } else {
+            sendMessage(chatId, "❌ Не удалось установить название. Возможно, игра уже началась.")
+            awaitingTeamName.remove(chatId)
+        }
+    }
+
+    // ── Игровые сообщения ────────────────────────────
+
+    private suspend fun handleInGameMessage(chatId: Long, text: String, code: String, session: com.mozgva.quizbot.session.GameSession) {
+        val player = session.players.find { it.chatId == chatId }
 
         when (session.status) {
             SessionStatus.AWAITING_ANSWER -> {
-                // Принимаем ответ!
-                val ok = sessionManager.submitAnswer(code, text)
-                if (ok) {
+                if (player != null) {
+                    sessionManager.submitAnswer(code, player.id, text)
                     sendMessage(chatId, "✅ Ответ принят! Жди результат на телевизоре.")
-                } else {
-                    sendMessage(chatId, "🤔 Не получилось принять ответ. Попробуй ещё раз или проверь телевизор.")
                 }
             }
             SessionStatus.ANSWERED -> {
                 sendMessage(chatId, "⏳ Ответ уже принят. Дождись следующего вопроса на телевизоре.")
             }
             SessionStatus.BETWEEN_QUESTIONS -> {
-                sendMessage(chatId, "⏸ Сейчас пауза между вопросами. Нажми <b>ОК</b> на телевизоре чтобы перейти к следующему вопросу.")
+                sendMessage(chatId, "⏸ Пауза между вопросами. Жми <b>ОК</b> на телевизоре.")
             }
             SessionStatus.PLAYING -> {
-                sendMessage(chatId, "🎮 Игра идёт! Сейчас появится вопрос на телевизоре — напиши ответ сюда.")
+                sendMessage(chatId, "🎮 Игра идёт! Сейчас появится вопрос — напиши ответ сюда.")
             }
             SessionStatus.FINISHED -> {
-                sendMessage(
-                    chatId,
-                    "🏁 Игра завершена! Чтобы сыграть ещё — запусти новую игру на телевизоре.\n" +
-                    "На экране появится новый 6-значный код."
-                )
+                sendMessage(chatId, "🏁 Игра завершена! Чтобы сыграть ещё — запусти новую игру на телевизоре.")
             }
             else -> {
-                // WAITING, CONNECTED — не должны сюда попадать, но на всякий случай
-                sendMessage(chatId, "🤔 Неожиданный статус. Попробуй перезапустить игру на телевизоре.")
+                sendMessage(chatId, "🤔 Неожиданный статус игры. Попробуй перезапустить.")
             }
         }
     }

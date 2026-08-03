@@ -1,7 +1,9 @@
 package com.mozgva.quizbot.session
 
 import com.mozgva.quizbot.events.EventBus
+import com.mozgva.quizbot.protocol.AnswerInfo
 import com.mozgva.quizbot.protocol.GameEvent
+import com.mozgva.quizbot.protocol.PlayerInfo
 import io.ktor.server.websocket.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -10,18 +12,18 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlin.random.Random
 
 /**
- * Статусы игровой сессии:
+ * Статусы игровой сессии (V3: мультиплеер):
  * WAITING           — создана, ждёт ввода кода в Telegram
- * CONNECTED         — пользователь ввёл код
- * PLAYING           — игра идёт (начальный статус после старта)
- * AWAITING_ANSWER   — ТВ показал вопрос, ждём ответ в Telegram
- * ANSWERED          — пользователь ответил, ТВ ещё не показал результат
- * BETWEEN_QUESTIONS — между вопросами, ответы не принимаются
+ * LOBBY             — первый игрок подключился, можно подключать ещё (до 5)
+ * PLAYING           — игра началась (ведущий нажал «Начать игру»)
+ * AWAITING_ANSWER   — ТВ показал вопрос, ждём ответы
+ * ANSWERED          — все ответили (или таймер)
+ * BETWEEN_QUESTIONS — пауза между вопросами
  * FINISHED          — игра завершена
  */
 enum class SessionStatus {
     WAITING,
-    CONNECTED,
+    LOBBY,
     PLAYING,
     AWAITING_ANSWER,
     ANSWERED,
@@ -29,154 +31,183 @@ enum class SessionStatus {
     FINISHED
 }
 
+/** Игрок (команда) в сессии */
+data class Player(
+    val id: Int,
+    val chatId: Long,
+    val username: String,
+    var teamName: String? = null,
+    var score: Int = 0
+) {
+    fun toInfo() = PlayerInfo(id = id, username = username, teamName = teamName, score = score)
+}
+
 data class GameSession(
     val code: String,
     var status: SessionStatus,
-    var telegramChatId: Long? = null,
-    var lastAnswer: String? = null,
+    val players: MutableList<Player> = mutableListOf(),
+    val answersReceived: MutableMap<Int, String> = mutableMapOf(),  // playerId → answer
     val createdAt: Instant = Instant.now(),
-    var lastActivityAt: Instant = Instant.now(),  // обновляется при каждом взаимодействии с ТВ
-    var wsSession: WebSocketServerSession? = null        // WebSocket-соединение TV (V2)
-)
+    var lastActivityAt: Instant = Instant.now(),
+    var wsSession: WebSocketServerSession? = null
+) {
+    /** Для обратной совместимости: первый игрок = telegramChatId */
+    val telegramChatId: Long?
+        get() = players.firstOrNull()?.chatId
+
+    val playerCount: Int get() = players.size
+
+    /** Все игроки с названиями команд */
+    fun allNamed(): Boolean = players.all { it.teamName != null }
+}
 
 class SessionManager {
 
     private val sessions = ConcurrentHashMap<String, GameSession>()
     private val mutex = Mutex()
+    private var nextPlayerId = 1
 
-    /** Создаёт новую сессию с 6-значным кодом */
+    companion object {
+        const val MAX_PLAYERS = 5
+    }
+
+    // ── Управление сессиями ──────────────────────────
+
     fun createSession(): GameSession {
         val code = generateCode()
         val session = GameSession(code = code, status = SessionStatus.WAITING)
         sessions[code] = session
-        println("[Session] $code: created")
+        println("[Session] $code: created (V3 multiplayer)")
         EventBus.instance.emit(GameEvent.SessionCreated(code))
         return session
     }
 
-    /** Привязать WebSocket к сессии (TV подключился) */
     fun attachWebSocket(code: String, ws: WebSocketServerSession) {
         sessions[code]?.wsSession = ws
         println("[WS → TV] $code: ws attached")
     }
 
-    /** Отвязать WebSocket от сессии (TV отключился) */
     fun detachWebSocket(code: String) {
         sessions[code]?.wsSession = null
         println("[WS] $code: ws detached")
     }
 
-    /** Находит сессию по коду */
     fun getSession(code: String): GameSession? = sessions[code]
 
-    /** Находит сессию по chatId (для проверки статуса в боте) */
     fun getSessionByChatId(chatId: Long): GameSession? =
-        sessions.values.find { it.telegramChatId == chatId }
+        sessions.values.find { s -> s.players.any { it.chatId == chatId } }
 
-    /** Обновляет lastActivityAt — сессия активна, не удаляем */
-    private fun touch(code: String) {
-        sessions[code]?.lastActivityAt = Instant.now()
+    fun activeSessions(): Int = sessions.size
+
+    // ── Лобби: подключение игроков ───────────────────
+
+    /** Добавить игрока в лобби. Возвращает player id или null. */
+    suspend fun addPlayerToLobby(code: String, chatId: Long, username: String): Int? = mutex.withLock {
+        val session = sessions[code] ?: return null
+        if (session.status != SessionStatus.WAITING && session.status != SessionStatus.LOBBY)
+            return null
+        if (session.playerCount >= MAX_PLAYERS) return null
+        // Не даём подключиться дважды с одного chatId
+        if (session.players.any { it.chatId == chatId }) return null
+
+        val playerId = nextPlayerId++
+        session.players.add(Player(id = playerId, chatId = chatId, username = username))
+        session.status = SessionStatus.LOBBY
+        session.lastActivityAt = Instant.now()
+        println("[Session] $code: player $playerId joined (@$username) — lobby ${session.playerCount}/$MAX_PLAYERS")
+        EventBus.instance.emit(GameEvent.PlayerJoinedLobby(code, playerId, chatId, username))
+        playerId
     }
 
-    /** Привязывает Telegram chatId к сессии. Старая сессия с тем же chatId — отвязывается. */
-    suspend fun connectSession(code: String, chatId: Long): Boolean = mutex.withLock {
+    /** Установить название команды */
+    suspend fun setTeamName(code: String, playerId: Int, name: String): Boolean = mutex.withLock {
         val session = sessions[code] ?: return false
-        if (session.status != SessionStatus.WAITING) return false
-
-        // Отвязываем старую сессию этого же chatId (если есть)
-        sessions.values
-            .filter { it.telegramChatId == chatId && it.code != code }
-            .forEach {
-                it.telegramChatId = null
-                it.status = SessionStatus.FINISHED
-                println("[Session] Старая сессия ${it.code} отвязана от chatId=$chatId")
-            }
-
-        session.telegramChatId = chatId
-        session.status = SessionStatus.CONNECTED
+        val player = session.players.find { it.id == playerId } ?: return false
+        player.teamName = name
         session.lastActivityAt = Instant.now()
-        println("[Session] $code: WAITING → CONNECTED (chatId=$chatId)")
-        EventBus.instance.emit(GameEvent.PlayerConnected(code, chatId))
+        println("[Session] $code: team $playerId = «$name»")
+        EventBus.instance.emit(GameEvent.TeamNameSet(code, playerId, name))
         true
     }
 
-    /** Помечает игру как начатую (ТВ нажал ОК после pairing) */
+    // ── Игра ─────────────────────────────────────────
+
+    /** Начать игру (закрыть лобби) */
     suspend fun startGame(code: String): Boolean = mutex.withLock {
         val session = sessions[code] ?: return false
-        if (session.status != SessionStatus.CONNECTED) return false
+        if (session.status != SessionStatus.LOBBY && session.status != SessionStatus.WAITING) return false
+        // Если никого нет — переводим WAITING → LOBBY и разрешаем старт
         session.status = SessionStatus.PLAYING
         session.lastActivityAt = Instant.now()
-        println("[Session] $code: CONNECTED → PLAYING")
+        println("[Session] $code: → PLAYING (${session.playerCount} players)")
         EventBus.instance.emit(GameEvent.GameStarted(code))
         true
     }
 
-    /** ТВ показывает новый вопрос → бот ждёт ответ */
+    /** ТВ показывает вопрос — ждём ответы */
     suspend fun awaitAnswer(code: String): Boolean = mutex.withLock {
         val session = sessions[code] ?: return false
         session.status = SessionStatus.AWAITING_ANSWER
-        session.lastAnswer = null
+        session.answersReceived.clear()
         session.lastActivityAt = Instant.now()
-        println("[Session] $code: → AWAITING_ANSWER")
+        println("[Session] $code: → AWAITING_ANSWER (waiting for ${session.playerCount} players)")
         true
     }
 
-    /** Пользователь отправил ответ в Telegram */
-    suspend fun submitAnswer(code: String, answer: String): Boolean = mutex.withLock {
+    /** Игрок отправил ответ. Возвращает true если это был последний ответ. */
+    suspend fun submitAnswer(code: String, playerId: Int, answer: String): Boolean = mutex.withLock {
         val session = sessions[code] ?: return false
         if (session.status != SessionStatus.AWAITING_ANSWER) return false
-        session.lastAnswer = answer
+        if (session.players.none { it.id == playerId }) return false
+
+        session.answersReceived[playerId] = answer
+        session.lastActivityAt = Instant.now()
+        println("[Session] $code: answer from $playerId = «$answer» (${session.answersReceived.size}/${session.playerCount})")
+        EventBus.instance.emit(GameEvent.AnswerSubmitted(code, playerId, answer))
+
+        // Все ответили?
+        if (session.answersReceived.size >= session.playerCount) {
+            session.status = SessionStatus.ANSWERED
+            val answers = session.answersReceived.map { AnswerInfo(it.key, it.value) }
+            println("[Session] $code: all answered! → ANSWERED")
+            EventBus.instance.emit(GameEvent.AllAnswersIn(code, answers))
+            true
+        } else false
+    }
+
+    /** Форсировать all_answered (таймер истёк на TV) */
+    suspend fun forceAllAnswered(code: String): List<AnswerInfo> = mutex.withLock {
+        val session = sessions[code] ?: return emptyList()
         session.status = SessionStatus.ANSWERED
-        session.lastActivityAt = Instant.now()
-        println("[Session] $code: ответ «$answer»")
-        EventBus.instance.emit(GameEvent.AnswerSubmitted(code, answer))
-        true
+        val answers = session.answersReceived.map { AnswerInfo(it.key, it.value) }
+        println("[Session] $code: forced all_answered (${answers.size}/${session.playerCount})")
+        EventBus.instance.emit(GameEvent.AllAnswersIn(code, answers))
+        answers
     }
 
-    /** Получить ответ и очистить (вызывается из API polling) */
-    suspend fun fetchAnswer(code: String): String? = mutex.withLock {
-        val session = sessions[code] ?: return null
-        if (session.status != SessionStatus.ANSWERED) return null
-        val answer = session.lastAnswer
-        session.lastAnswer = null
-        session.lastActivityAt = Instant.now()
-        return answer
-    }
-
-    /** ТВ перешёл в режим «между вопросами» */
+    /** Переход между вопросами */
     suspend fun betweenQuestions(code: String): Boolean = mutex.withLock {
         val session = sessions[code] ?: return false
-        if (session.status == SessionStatus.BETWEEN_QUESTIONS) {
-            // Уже между вопросами — дубликат, игнорируем
-            return true
-        }
+        if (session.status == SessionStatus.BETWEEN_QUESTIONS) return true
         session.status = SessionStatus.BETWEEN_QUESTIONS
-        session.lastAnswer = null
+        session.answersReceived.clear()
         session.lastActivityAt = Instant.now()
-        println("[Session] $code: → BETWEEN_QUESTIONS (was ${session.status})")
-        EventBus.instance.emit(GameEvent.BetweenQuestions(code))
+        println("[Session] $code: → BETWEEN_QUESTIONS")
         true
     }
 
-    /** Проверка статуса сессии (polling) — тоже активность */
-    suspend fun touchSession(code: String): Boolean = mutex.withLock {
-        val session = sessions[code] ?: return false
-        session.lastActivityAt = Instant.now()
-        true
-    }
-
-    /** Игра завершена */
+    /** Завершить игру */
     suspend fun finishGame(code: String, score: Int = 0, total: Int = 0): Boolean = mutex.withLock {
         val session = sessions[code] ?: return false
         session.status = SessionStatus.FINISHED
-        session.telegramChatId = null
         session.wsSession = null
         println("[Session] $code: → FINISHED (score=$score/$total)")
         EventBus.instance.emit(GameEvent.GameFinished(code, score, total))
         true
     }
 
-    /** Reconnect: восстановить WS-соединение для существующей сессии */
+    // ── Утилиты ──────────────────────────────────────
+
     suspend fun reconnectSession(code: String, ws: WebSocketServerSession): GameSession? = mutex.withLock {
         val session = sessions[code] ?: return null
         session.wsSession = ws
@@ -185,10 +216,8 @@ class SessionManager {
         session
     }
 
-    /** Удаляет сессии без активности дольше ttlSeconds */
     fun cleanupExpired(ttlSeconds: Long = 300) {
         val cutoff = Instant.now().minusSeconds(ttlSeconds)
-        val before = sessions.size
         val expired = sessions.entries.filter { it.value.lastActivityAt.isBefore(cutoff) }
         expired.forEach { (code, session) ->
             session.wsSession = null
@@ -200,9 +229,6 @@ class SessionManager {
             println("[Session] Активных сессий: ${sessions.size}")
         }
     }
-
-    /** Количество активных сессий (для health check) */
-    fun activeSessions(): Int = sessions.size
 
     private fun generateCode(): String {
         val first = Random.nextInt(1, 9)
