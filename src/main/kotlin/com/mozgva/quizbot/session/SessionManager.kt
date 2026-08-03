@@ -146,10 +146,14 @@ class SessionManager {
     /** ТВ перешёл в режим «между вопросами» */
     suspend fun betweenQuestions(code: String): Boolean = mutex.withLock {
         val session = sessions[code] ?: return false
+        if (session.status == SessionStatus.BETWEEN_QUESTIONS) {
+            // Уже между вопросами — дубликат, игнорируем
+            return true
+        }
         session.status = SessionStatus.BETWEEN_QUESTIONS
         session.lastAnswer = null
         session.lastActivityAt = Instant.now()
-        println("[Session] $code: → BETWEEN_QUESTIONS")
+        println("[Session] $code: → BETWEEN_QUESTIONS (was ${session.status})")
         EventBus.instance.emit(GameEvent.BetweenQuestions(code))
         true
     }

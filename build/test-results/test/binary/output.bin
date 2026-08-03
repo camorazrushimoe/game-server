@@ -1,89 +1,0 @@
-[Session] 530270: created
-5[Session] 530270: WAITING → CONNECTED (chatId=123)
-([Session] 530270: CONNECTED → PLAYING
-	[Session] 500404: created
-	Y[Session] Очистка: удалено 1 неактивных сессий (TTL 300с)
-	+[Session] Активных сессий: 0
-
-[Session] 238648: created
-[Session] 213833: created
-5[Session] 213833: WAITING → CONNECTED (chatId=123)
-([Session] 213833: CONNECTED → PLAYING
-&[Session] 213833: → AWAITING_ANSWER
-,[Session] 213833: ответ «Париж»
-[Session] 454573: created
-[Session] 471826: created
-[Session] 121780: created
-5[Session] 121780: WAITING → CONNECTED (chatId=123)
-([Session] 121780: CONNECTED → PLAYING
-+[Session] 121780: → FINISHED (score=5/6)
-[Session] 210542: created
-5[Session] 210542: WAITING → CONNECTED (chatId=123)
-[Session] 347505: created
-5[Session] 347505: WAITING → CONNECTED (chatId=123)
-([Session] 347505: CONNECTED → PLAYING
-&[Session] 347505: → AWAITING_ANSWER
-[Session] 727727: created
-5[Session] 727727: WAITING → CONNECTED (chatId=123)
-([Session] 727727: CONNECTED → PLAYING
-&[Session] 727727: → AWAITING_ANSWER
-,[Session] 727727: ответ «Париж»
-[Session] 146050: created
-[Session] 121717: created
-5[Session] 121717: WAITING → CONNECTED (chatId=123)
-[Session] 328014: created
-5[Session] 328014: WAITING → CONNECTED (chatId=123)
-([Session] 328014: CONNECTED → PLAYING
-&[Session] 328014: → AWAITING_ANSWER
-&[Session] 328014: ответ «test»
-([Session] 328014: → BETWEEN_QUESTIONS
-&[Session] 328014: → AWAITING_ANSWER
-[Session] 578302: created
-5[Session] 578302: WAITING → CONNECTED (chatId=123)
-([Session] 578302: CONNECTED → PLAYING
-&[Session] 578302: → AWAITING_ANSWER
-&[Session] 578302: ответ «test»
-([Session] 578302: → BETWEEN_QUESTIONS
-+[Session] 578302: → FINISHED (score=3/6)
-[Session] 538136: created
-5[Session] 538136: WAITING → CONNECTED (chatId=123)
-([Session] 538136: CONNECTED → PLAYING
-[Session] 623114: created
-5[Session] 623114: WAITING → CONNECTED (chatId=123)
-([Session] 623114: CONNECTED → PLAYING
-&[Session] 623114: → AWAITING_ANSWER
-[Session] 211556: created
-[Session] 211613: created
-5[Session] 211613: WAITING → CONNECTED (chatId=123)
-([Session] 211613: CONNECTED → PLAYING
-&[Session] 211613: → AWAITING_ANSWER
-'[Session] 211613: ответ «Paris»
-([Session] 211613: → BETWEEN_QUESTIONS
-&[Session] 211613: → AWAITING_ANSWER
-([Session] 211613: ответ «London»
-([Session] 211613: → BETWEEN_QUESTIONS
-+[Session] 211613: → FINISHED (score=2/2)
-[Session] 781028: created
-5[Session] 781028: WAITING → CONNECTED (chatId=123)
-([Session] 781028: CONNECTED → PLAYING
-[Session] 276225: created
-5[Session] 276225: WAITING → CONNECTED (chatId=123)
-([Session] 276225: CONNECTED → PLAYING
-[Session] 443555: created
-&[Session] 443555: → AWAITING_ANSWER
-[Session] 687866: created
-5[Session] 687866: WAITING → CONNECTED (chatId=123)
-([Session] 687866: CONNECTED → PLAYING
-&[Session] 687866: → AWAITING_ANSWER
-'[Session] 687866: ответ «test1»
- [Session] 828386: created
- 5[Session] 828386: WAITING → CONNECTED (chatId=123)
- ([Session] 828386: CONNECTED → PLAYING
- &[Session] 828386: → AWAITING_ANSWER
- &[Session] 828386: ответ «test»
- ([Session] 828386: → BETWEEN_QUESTIONS
-![Session] 462403: created
-"[Session] 188186: created
-"5[Session] 188186: WAITING → CONNECTED (chatId=123)
-"([Session] 188186: CONNECTED → PLAYING
-"+[Session] 188186: → FINISHED (score=3/6)

@@ -101,6 +101,18 @@ class BotHandler(
 
         println("[Bot] ← chatId=$chatId: $text")
 
+        // 6-значный код — всегда пытаемся начать новую игру
+        if (text.length == 6 && text.all { it.isDigit() }) {
+            // Завершаем старую сессию этого chatId, если есть
+            val oldSession = sessionManager.getSessionByChatId(chatId)
+            if (oldSession != null && oldSession.status != SessionStatus.FINISHED) {
+                sessionManager.finishGame(oldSession.code)
+                println("[Bot] chatId=$chatId: старая сессия ${oldSession.code} завершена, начинаем новую $text")
+            }
+            handlePairingMessage(chatId, text)
+            return
+        }
+
         // Ищем активную сессию по chatId
         val activeSession = sessionManager.getSessionByChatId(chatId)
 
@@ -137,8 +149,12 @@ class BotHandler(
         when (session.status) {
             SessionStatus.AWAITING_ANSWER -> {
                 // Принимаем ответ!
-                sessionManager.submitAnswer(code, text)
-                sendMessage(chatId, "✅ Ответ принят! Жди результат на телевизоре.")
+                val ok = sessionManager.submitAnswer(code, text)
+                if (ok) {
+                    sendMessage(chatId, "✅ Ответ принят! Жди результат на телевизоре.")
+                } else {
+                    sendMessage(chatId, "🤔 Не получилось принять ответ. Попробуй ещё раз или проверь телевизор.")
+                }
             }
             SessionStatus.ANSWERED -> {
                 sendMessage(chatId, "⏳ Ответ уже принят. Дождись следующего вопроса на телевизоре.")

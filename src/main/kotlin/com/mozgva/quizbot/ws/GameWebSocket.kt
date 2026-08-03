@@ -151,10 +151,16 @@ private suspend fun WebSocketServerSession.handleNextQuestion(
     val code = msg.code ?: throw InvalidStateException("Missing 'code'")
     val session = sessionManager.getSession(code)
         ?: throw InvalidStateException("Session not found")
-    if (session.status != SessionStatus.PLAYING && session.status != SessionStatus.BETWEEN_QUESTIONS) {
+    if (session.status != SessionStatus.PLAYING 
+        && session.status != SessionStatus.BETWEEN_QUESTIONS
+        && session.status != SessionStatus.ANSWERED) {  // ← принимаем если answer_result запоздал
         throw InvalidStateException(
-            "Invalid state for 'next_question': expected PLAYING/BETWEEN_QUESTIONS, got ${session.status}"
+            "Invalid state for 'next_question': expected PLAYING/BETWEEN_QUESTIONS/ANSWERED, got ${session.status}"
         )
+    }
+    if (session.status == SessionStatus.ANSWERED) {
+        println("[WS] ⚠️ next_question при ANSWERED — форсируем BETWEEN_QUESTIONS перед AWAITING_ANSWER")
+        sessionManager.betweenQuestions(code)
     }
     val tour = msg.tour ?: 1
     val question = msg.question ?: 1
@@ -169,14 +175,32 @@ private suspend fun WebSocketServerSession.handleAnswerResult(
     val code = msg.code ?: throw InvalidStateException("Missing 'code'")
     val session = sessionManager.getSession(code)
         ?: throw InvalidStateException("Session not found")
-    if (session.status != SessionStatus.ANSWERED) {
-        throw InvalidStateException(
-            "Invalid state for 'answer_result': expected ANSWERED, got ${session.status}"
-        )
-    }
+    
     val correct = msg.correct ?: false
-    sessionManager.betweenQuestions(code)
-    EventBus.instance.emit(GameEvent.AnswerResult(code, correct))
+    
+    when (session.status) {
+        SessionStatus.ANSWERED -> {
+            // Нормальный путь
+            sessionManager.betweenQuestions(code)
+            EventBus.instance.emit(GameEvent.AnswerResult(code, correct))
+        }
+        SessionStatus.AWAITING_ANSWER -> {
+            // Рассинхрон: answer_result пришёл, а submitAnswer — нет (или не завершился)
+            // Принимаем результат и идём дальше
+            println("[WS] ⚠️ answer_result при AWAITING_ANSWER — форсируем переход")
+            sessionManager.betweenQuestions(code)
+            EventBus.instance.emit(GameEvent.AnswerResult(code, correct))
+        }
+        SessionStatus.BETWEEN_QUESTIONS -> {
+            // Уже в BETWEEN_QUESTIONS — дубликат answer_result, игнорируем
+            println("[WS] ⚠️ answer_result при BETWEEN_QUESTIONS — игнорируем (дубликат)")
+        }
+        else -> {
+            throw InvalidStateException(
+                "Invalid state for 'answer_result': expected ANSWERED/AWAITING_ANSWER/BETWEEN_QUESTIONS, got ${session.status}"
+            )
+        }
+    }
 }
 
 private suspend fun WebSocketServerSession.handleFinishGame(
