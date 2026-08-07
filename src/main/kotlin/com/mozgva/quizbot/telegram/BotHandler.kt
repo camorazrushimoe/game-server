@@ -123,6 +123,7 @@ class BotHandler(
         if (activeSession != null) {
             handleInGameMessage(chatId, text, activeSession.code, activeSession)
         } else {
+            // Нет активной сессии — игра закончилась или не начиналась
             sendMessage(
                 chatId,
                 "👋 Привет! Давай поиграем в Мозгву!\n\n" +
@@ -147,7 +148,12 @@ class BotHandler(
         } else {
             val session = sessionManager.getSession(code)
             when {
-                session == null -> sendMessage(chatId, "❌ Код <b>$code</b> не найден. Проверь код на экране телевизора.")
+                session == null -> {
+                    // Сессия не найдена — возможно, сервер перезапустился или истекла
+                    // Сбрасываем состояние игрока, если он был в ожидании названия команды
+                    awaitingTeamName.remove(chatId)
+                    sendMessage(chatId, "❌ Игра с кодом <b>$code</b> не найдена.\n\nВозможно, сервер перезапустился или сессия истекла.\nЗапусти игру на телевизоре заново и пришли новый код.")
+                }
                 session.status != SessionStatus.WAITING && session.status != SessionStatus.LOBBY ->
                     sendMessage(chatId, "❌ Игра <b>$code</b> уже началась. Новые игроки не принимаются.")
                 session.playerCount >= SessionManager.MAX_PLAYERS ->
@@ -166,7 +172,14 @@ class BotHandler(
         }
 
         val session = sessionManager.getSession(code)
-        val player = session?.players?.find { it.chatId == chatId }
+        if (session == null) {
+            // Сессия исчезла (сервер перезапущен, истекла)
+            awaitingTeamName.remove(chatId)
+            sendMessage(chatId, "❌ Игра с кодом <b>$code</b> больше не активна.\n\nЗапусти игру на телевизоре заново и пришли новый код.")
+            return
+        }
+
+        val player = session.players.find { it.chatId == chatId }
 
         if (player != null && sessionManager.setTeamName(code, player.id, name)) {
             awaitingTeamName.remove(chatId)
@@ -206,7 +219,9 @@ class BotHandler(
                 sendMessage(chatId, "🎮 Игра идёт! Сейчас появится вопрос — напиши ответ сюда.")
             }
             SessionStatus.FINISHED -> {
-                sendMessage(chatId, "🏁 Игра завершена! Чтобы сыграть ещё — запусти новую игру на телевизоре.")
+                // Очищаем состояние игрока
+                awaitingTeamName.remove(chatId)
+                sendMessage(chatId, "🏁 Игра завершена! Чтобы сыграть ещё — запусти новую игру на телевизоре и пришли новый код.")
             }
             else -> {
                 sendMessage(chatId, "🤔 Неожиданный статус игры. Попробуй перезапустить.")
