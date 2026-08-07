@@ -92,6 +92,12 @@ fun main() {
                 )
             }
 
+            // Webhook для Hermes (Bonny Factory)
+            post("/hook/linear") {
+                println("[Webhook] 🔔 Пинг от Hermes!")
+                call.respond(mapOf("status" to "ok", "message" to "Dev 1 notified"))
+            }
+
             // WebSocket API
             gameWebSocket(sessionManager)
         }
